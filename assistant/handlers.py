@@ -1,10 +1,13 @@
 """Routes Telegram updates to the Assistant."""
 from __future__ import annotations
 
+from typing import Optional
+
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import BusinessConnection, CallbackQuery, Message
 
+from .card import CardMaker
 from .channel import ChannelPoster
 from .service import Assistant
 
@@ -16,11 +19,11 @@ STRANGER_START_TEXT = (
 )
 
 
-def build_router(assistant: Assistant) -> Router:
+def build_router(assistant: Assistant, cards: Optional[CardMaker] = None) -> Router:
     router = Router(name="assistant")
     private = F.chat.type == "private"
     owner = F.from_user.id == assistant.settings.owner_id
-    poster = ChannelPoster(assistant.settings.channel_id, assistant.generator)
+    poster = ChannelPoster(assistant.settings.channel_id, assistant.generator, cards)
 
     @router.business_connection()
     async def business_connection(connection: BusinessConnection) -> None:

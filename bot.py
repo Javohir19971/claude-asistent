@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from aiogram import Bot, Dispatcher
 from aiogram.exceptions import TelegramUnauthorizedError
 
+from assistant.card import CardMaker
 from assistant.claude_cli import ClaudeError
 from assistant.config import (
     SETTING_KEYS,
@@ -24,6 +25,7 @@ from assistant.config import (
 )
 from assistant.handlers import ALLOWED_UPDATES, build_router
 from assistant.language import detect_language
+from assistant.photos import PhotoSearch
 from assistant.prompts import build_system_prompt, build_user_prompt
 from assistant.service import build_assistant, make_claude_cli, read_profile
 from assistant.store import ensure_private_dir
@@ -126,8 +128,12 @@ async def run_bot(settings: Settings) -> int:
         if _profile_is_blank(read_profile(settings.profile_path)):
             log.warning("%s is not filled in; replies will be generic", settings.profile_path)
 
+        if settings.channel_id and not settings.pexels_key:
+            log.warning("PEXELS_API_KEY is empty; photos for posts will often be missing")
+
+        cards = CardMaker(assistant.generator, PhotoSearch(settings.pexels_key))
         dispatcher = Dispatcher()
-        dispatcher.include_router(build_router(assistant))
+        dispatcher.include_router(build_router(assistant, cards))
         await dispatcher.start_polling(bot, allowed_updates=ALLOWED_UPDATES)
         return 0
     finally:

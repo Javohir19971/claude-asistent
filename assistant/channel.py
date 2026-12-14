@@ -1,16 +1,20 @@
 """Channel posts: the owner asks, Claude drafts, and only the owner's button publishes.
 
-Nothing is stored here. The draft message holds exactly the text, links and photo that will be
-published, and it replies to the owner's /post message, so the buttons keep working after a restart.
+The draft message holds exactly the text, links and photo that will be published, and it replies to
+the owner's request, so the buttons keep working after a restart. Only the list of other photos is
+kept in memory; if it is lost, it is made again from the request.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any, List, Optional, Set, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     ChatIdUnion,
     InlineKeyboardButton,
@@ -21,7 +25,9 @@ from aiogram.types import (
     ReplyParameters,
 )
 
+from .card import Card, CardMaker
 from .claude_cli import ClaudeError
+from .photos import Photo
 from .prompts import build_post_system_prompt
 from .service import Generator
 
@@ -34,6 +40,9 @@ MAX_CAPTION_UNITS = 1024
 PUBLISH = "post:publish"
 REWRITE = "post:rewrite"
 CANCEL = "post:cancel"
+OTHER_PHOTO = "post:photo:"  # followed by the index of the next photo
+
+MAX_CARDS_IN_MEMORY = 50
 
 # Added by code, never by Claude, so that contacts are always right. (text, link or None)
 FOOTER = (
@@ -47,11 +56,14 @@ FOOTER = (
     ("YouTube", "https://www.youtube.com/channel/UCn908GdECVV31eePB9CfB2g"),
 )
 FOOTER_TEXT = "\n\n" + "".join(text for text, _ in FOOTER)
+CREDIT_PREFIX = "\n📷 Foto: "
+MAX_CREDIT_UNITS = 60
 
 USAGE_TEXT = (
     "Mavzu va aniq ma'lumotlarni ham yozing. Masalan:\n"
     "Daejin University, Koreya, IELTS 5.5, 40% grant, kontrakt $1500\n\n"
-    "Rasmli post uchun shu matnni rasm bilan birga, uning izohiga yozing."
+    "Rasmni o'zim topib, World.uz uslubida tayyorlayman. O'zingizning rasmingiz bo'lsa, "
+    "shu matnni rasm izohiga yozib yuboring."
 )
 PHOTO_ONLY_TEXT = "Faqat bitta rasm bilan ishlay olaman. Uni fayl qilib emas, rasm qilib yuboring."
 NO_CHANNEL_TEXT = "Kanal sozlanmagan. Sozlamalarga CHANNEL_ID=@kanal_nomi qo'shing."
@@ -77,9 +89,27 @@ def _photo_of(message: Message) -> Optional[str]:
     return message.photo[-1].file_id if message.photo else None
 
 
-def _with_footer(body: str) -> Tuple[str, List[MessageEntity]]:
+@dataclass(frozen=True)
+class Credit:
+    """Who made the photo. CC BY requires it and Pexels asks for it, so rewriting keeps it."""
+
+    label: str
+    url: str
+
+
+def _credit_for(photo: Photo) -> Optional[Credit]:
+    if not photo.license.startswith(("CC BY", "Pexels")):
+        return None
+    author = (photo.author or "Wikimedia Commons")[:30]
+    return Credit(f"{author}, {photo.license[:20]}", photo.page_url)
+
+
+def _compose(body: str, credit: Optional[Credit]) -> Tuple[str, List[MessageEntity]]:
+    parts = list(FOOTER)
+    if credit:
+        parts += [(CREDIT_PREFIX, None), (credit.label, credit.url)]
     text, entities = body + "\n\n", []
-    for part, url in FOOTER:
+    for part, url in parts:
         if url:
             entities.append(
                 MessageEntity(type="text_link", offset=_units(text), length=_units(part), url=url)
@@ -88,12 +118,22 @@ def _with_footer(body: str) -> Tuple[str, List[MessageEntity]]:
     return text, entities
 
 
+def _split(text: str, entities: Optional[List[MessageEntity]]) -> Tuple[str, Optional[Credit]]:
+    """The opposite of _compose, for a draft that Telegram sent back."""
+    body, footer, rest = text.rpartition(FOOTER_TEXT)
+    if not footer:
+        return text, None
+    if rest.startswith(CREDIT_PREFIX) and entities and entities[-1].url:
+        return body, Credit(rest[len(CREDIT_PREFIX) :], entities[-1].url)
+    return body, None
+
+
 async def _send_post(
     bot: Bot,
     chat_id: ChatIdUnion,
     text: str,
     entities: Optional[List[MessageEntity]],
-    photo: Optional[str],
+    photo: Union[str, BufferedInputFile, None],
     **kwargs: Any,
 ) -> Message:
     """The draft and the published post both go through here, so they look the same."""
@@ -108,10 +148,15 @@ async def _send_post(
     )
 
 
-def _keyboard(channel: str) -> InlineKeyboardMarkup:
+def _keyboard(channel: str, next_photo: Optional[int]) -> InlineKeyboardMarkup:
+    other_photo = []
+    if next_photo is not None:
+        data = f"{OTHER_PHOTO}{next_photo}"
+        other_photo = [[InlineKeyboardButton(text="🖼 Boshqa rasm", callback_data=data)]]
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=f"✅ Ha, joylash: {channel}", callback_data=PUBLISH)],
+            *other_photo,
             [
                 InlineKeyboardButton(text="🔄 Qayta yozish", callback_data=REWRITE),
                 InlineKeyboardButton(text="❌ Bekor qilish", callback_data=CANCEL),
@@ -120,10 +165,24 @@ def _keyboard(channel: str) -> InlineKeyboardMarkup:
     )
 
 
+def _next_photo(draft: Message) -> Optional[int]:
+    """From the draft's own button. None if it has no such button."""
+    keyboard = draft.reply_markup.inline_keyboard if draft.reply_markup else []
+    for button in (button for row in keyboard for button in row):
+        data = button.callback_data or ""
+        if data.startswith(OTHER_PHOTO):
+            return int(data[len(OTHER_PHOTO) :])
+    return None
+
+
 class ChannelPoster:
-    def __init__(self, channel_id: str, generator: Generator) -> None:
+    def __init__(
+        self, channel_id: str, generator: Generator, cards: Optional[CardMaker] = None
+    ) -> None:
         self.channel_id = channel_id
         self.generator = generator
+        self.cards = cards  # None: posts without an own photo are text only
+        self._plans: Dict[int, Card] = {}  # by the id of the request message
         # Drafts already handled or being handled: a double tap must not publish twice.
         self._handled: Set[int] = set()
 
@@ -142,7 +201,26 @@ class ChannelPoster:
             await message.answer(USAGE_TEXT)
             return
         await message.answer("Post tayyorlayapman, biroz kuting…")
-        await self._draft(bot, message.chat.id, message.message_id, topic, _photo_of(message))
+        chat_id, source_id = message.chat.id, message.message_id
+        own_photo = _photo_of(message)
+        if own_photo or not self.cards:
+            body = await self._write(bot, chat_id, topic, bool(own_photo))
+            if body:
+                await self._show(bot, chat_id, source_id, body, own_photo)
+            return
+
+        body, card = await asyncio.gather(
+            self._write(bot, chat_id, topic, True), self.cards.plan(topic)
+        )
+        if not body:
+            return
+        if not card:
+            await self._show(
+                bot, chat_id, source_id, body, None, note="\n\nRasm tayyorlab bo'lmadi."
+            )
+            return
+        self._remember(source_id, card)
+        await self._show_card(bot, chat_id, source_id, body, card, 0)
 
     async def on_button(self, bot: Bot, query: CallbackQuery) -> None:
         draft = query.message
@@ -159,17 +237,28 @@ class ChannelPoster:
         if query.data == PUBLISH:
             await self._acknowledge(query)
             await self._publish(bot, draft, text)
-        elif query.data == REWRITE:
+        elif query.data == REWRITE or (query.data or "").startswith(OTHER_PHOTO):
             source = draft.reply_to_message
             topic = topic_of(source.text or source.caption) if source else ""
             if not source or not topic:
                 self._handled.discard(draft.message_id)
                 await query.answer("Mavzu topilmadi. /post bilan qaytadan so'rang.")
                 return
-            await self._acknowledge(query, "Qayta yozyapman…")
-            if await self._draft(
-                bot, draft.chat.id, source.message_id, topic, _photo_of(draft), text
-            ):
+            chat_id, source_id = draft.chat.id, source.message_id
+            body, credit = _split(text, draft.entities or draft.caption_entities)
+            if query.data == REWRITE:
+                await self._acknowledge(query, "Qayta yozyapman…")
+                photo, following = _photo_of(draft), _next_photo(draft)
+                new_body = await self._write(bot, chat_id, topic, bool(photo), body)
+                if new_body:
+                    await self._show(
+                        bot, chat_id, source_id, new_body, photo, credit, following
+                    )
+                done = bool(new_body)
+            else:
+                await self._acknowledge(query, "Rasmni almashtiryapman…")
+                done = await self._change_photo(bot, draft, source_id, topic, body)
+            if done:
                 await self._remove_buttons(draft)
             else:
                 self._handled.discard(draft.message_id)
@@ -177,55 +266,111 @@ class ChannelPoster:
             await self._acknowledge(query, "Bekor qilindi")
             await self._remove_buttons(draft)
 
-    async def _draft(
+    async def _write(
+        self, bot: Bot, chat_id: int, topic: str, with_photo: bool, previous: str = ""
+    ) -> Optional[str]:
+        """The text without contacts. None: it failed and the owner was told."""
+        limit = (MAX_CAPTION_UNITS if with_photo else MAX_POST_UNITS) - _units(FOOTER_TEXT)
+        if with_photo:
+            limit -= _units(CREDIT_PREFIX) + MAX_CREDIT_UNITS
+        system_prompt = build_post_system_prompt(with_photo=with_photo)
+        prompt = f"Write a channel post. The owner's request:\n{topic}"
+        if previous:
+            prompt += (
+                "\n\nThe owner rejected this version. Write a clearly different one:\n" + previous
+            )
+        try:
+            body = (await self.generator.generate(system_prompt, prompt)).strip()
+            if _units(body) > limit:
+                prompt += f"\n\nThis version is too long. Shorten it by half:\n{body}"
+                body = (await self.generator.generate(system_prompt, prompt)).strip()
+        except ClaudeError as error:
+            log.error("Claude could not write a post: %s", error)
+            await bot.send_message(chat_id, f"Post yozib bo'lmadi: {error}")
+            return None
+        if not body or _units(body) > limit:
+            await bot.send_message(
+                chat_id, "Post bo'sh yoki juda uzun chiqdi. Qisqaroq so'rab ko'ring."
+            )
+            return None
+        return body
+
+    async def _show(
         self,
         bot: Bot,
         chat_id: int,
         source_id: int,
-        topic: str,
-        photo: Optional[str] = None,
-        previous: str = "",
-    ) -> bool:
-        limit = (MAX_CAPTION_UNITS if photo else MAX_POST_UNITS) - _units(FOOTER_TEXT)
-        system_prompt = build_post_system_prompt(with_photo=bool(photo))
-        prompt = f"Write a channel post. The owner's request:\n{topic}"
-        if previous:
-            prompt += (
-                "\n\nThe owner rejected this version. Write a clearly different one:\n"
-                + previous.removesuffix(FOOTER_TEXT)
-            )
-        try:
-            post = (await self.generator.generate(system_prompt, prompt)).strip()
-            if _units(post) > limit:
-                prompt += f"\n\nThis version is too long. Shorten it by half:\n{post}"
-                post = (await self.generator.generate(system_prompt, prompt)).strip()
-        except ClaudeError as error:
-            log.error("Claude could not write a post: %s", error)
-            await bot.send_message(chat_id, f"Post yozib bo'lmadi: {error}")
-            return False
-        if not post or _units(post) > limit:
-            await bot.send_message(
-                chat_id, "Post bo'sh yoki juda uzun chiqdi. Qisqaroq so'rab ko'ring."
-            )
-            return False
+        body: str,
+        photo: Union[str, BufferedInputFile, None],
+        credit: Optional[Credit] = None,
+        next_photo: Optional[int] = None,
+        note: str = "",
+    ) -> None:
+        """Asks for permission, then shows the draft with its buttons."""
         await bot.send_message(
             chat_id,
             f"Post tayyor. {self.channel_id} kanaliga joylaymi?\n"
-            "Pastdagi «Ha, joylash» tugmasini bosmaguningizcha post chiqmaydi.",
+            "Pastdagi «Ha, joylash» tugmasini bosmaguningizcha post chiqmaydi." + note,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
-        text, entities = _with_footer(post)
+        text, entities = _compose(body, credit)
         await _send_post(
             bot,
             chat_id,
             text,
             entities,
             photo,
-            reply_markup=_keyboard(self.channel_id),
+            reply_markup=_keyboard(self.channel_id, next_photo),
             reply_parameters=ReplyParameters(
                 message_id=source_id, allow_sending_without_reply=True
             ),
         )
+
+    async def _show_card(
+        self, bot: Bot, chat_id: int, source_id: int, body: str, card: Card, start: int
+    ) -> None:
+        assert self.cards is not None
+        picture, photo, following = await self.cards.picture(card, start)
+        if photo:
+            note = (
+                f"\n\nRasmdagi foto: {photo.title} ({photo.license})\n{photo.page_url}\n"
+                "Foto shu joyniki ekanini tekshiring."
+            )
+        else:
+            note = "\n\nMos foto topilmadi, shuning uchun rasm fotosiz."
+        await self._show(
+            bot,
+            chat_id,
+            source_id,
+            body,
+            BufferedInputFile(picture, "post.jpg"),
+            _credit_for(photo) if photo else None,
+            following if following < len(card.photos) else None,
+            note,
+        )
+
+    async def _change_photo(
+        self, bot: Bot, draft: Message, source_id: int, topic: str, body: str
+    ) -> bool:
+        start = _next_photo(draft)
+        card = self._plans.get(source_id)
+        if card is None and self.cards:
+            card = await self.cards.plan(topic)
+            if card:
+                self._remember(source_id, card)
+        if card is None or start is None or start >= len(card.photos):
+            await bot.send_message(
+                draft.chat.id,
+                "Boshqa mos foto yo'q. O'zingizning rasmingizni yuborishingiz mumkin.",
+            )
+            return False
+        await self._show_card(bot, draft.chat.id, source_id, body, card, start)
         return True
+
+    def _remember(self, source_id: int, card: Card) -> None:
+        self._plans[source_id] = card
+        while len(self._plans) > MAX_CARDS_IN_MEMORY:
+            self._plans.pop(next(iter(self._plans)))
 
     async def _publish(self, bot: Bot, draft: Message, text: str) -> None:
         if not self.channel_id:

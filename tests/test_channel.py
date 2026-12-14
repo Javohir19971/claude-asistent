@@ -194,7 +194,7 @@ async def test_photo_draft(make_harness):
     [draft] = photos(h)
     assert (draft.chat_id, draft.photo, draft.caption) == (OWNER, "large", "Qisqa matn" + FOOTER_TEXT)
     assert draft.reply_markup.inline_keyboard
-    assert "never more than 850" in h.generator.calls[0][0]
+    assert "never more than 750" in h.generator.calls[0][0]
 
 
 async def test_photo_publish_once(make_harness):
