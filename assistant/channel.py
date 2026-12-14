@@ -43,6 +43,7 @@ CANCEL = "post:cancel"
 OTHER_PHOTO = "post:photo:"  # followed by the index of the next photo
 
 MAX_CARDS_IN_MEMORY = 50
+POSTS_AT_ONCE = 2  # the others wait; each one takes several Claude calls
 
 # Added by code, never by Claude, so that contacts are always right. (text, link or None)
 FOOTER = (
@@ -182,6 +183,7 @@ class ChannelPoster:
         self.channel_id = channel_id
         self.generator = generator
         self.cards = cards  # None: posts without an own photo are text only
+        self._slots = asyncio.Semaphore(POSTS_AT_ONCE)
         self._plans: Dict[int, Card] = {}  # by the id of the request message
         # Drafts already handled or being handled: a double tap must not publish twice.
         self._handled: Set[int] = set()
@@ -201,26 +203,39 @@ class ChannelPoster:
             await message.answer(USAGE_TEXT)
             return
         await message.answer("Post tayyorlayapman, biroz kuting…")
-        chat_id, source_id = message.chat.id, message.message_id
-        own_photo = _photo_of(message)
+        await self.make_post(
+            bot, message.chat.id, message.message_id, topic, _photo_of(message)
+        )
+
+    async def make_post(
+        self, bot: Bot, chat_id: int, source_id: int, topic: str, own_photo: Optional[str] = None
+    ) -> bool:
+        """Shows a draft as a reply to the source message, which must contain the topic."""
+        async with self._slots:
+            return await self._make_post(bot, chat_id, source_id, topic, own_photo)
+
+    async def _make_post(
+        self, bot: Bot, chat_id: int, source_id: int, topic: str, own_photo: Optional[str]
+    ) -> bool:
         if own_photo or not self.cards:
             body = await self._write(bot, chat_id, topic, bool(own_photo))
             if body:
                 await self._show(bot, chat_id, source_id, body, own_photo)
-            return
+            return bool(body)
 
         body, card = await asyncio.gather(
             self._write(bot, chat_id, topic, True), self.cards.plan(topic)
         )
         if not body:
-            return
+            return False
         if not card:
             await self._show(
                 bot, chat_id, source_id, body, None, note="\n\nRasm tayyorlab bo'lmadi."
             )
-            return
+            return True
         self._remember(source_id, card)
         await self._show_card(bot, chat_id, source_id, body, card, 0)
+        return True
 
     async def on_button(self, bot: Bot, query: CallbackQuery) -> None:
         draft = query.message

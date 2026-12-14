@@ -9,6 +9,7 @@ from aiogram.types import BusinessConnection, CallbackQuery, Message
 
 from .card import CardMaker
 from .channel import ChannelPoster
+from .inbox import Inbox
 from .service import Assistant
 
 ALLOWED_UPDATES = ["message", "business_connection", "business_message", "callback_query"]
@@ -19,11 +20,14 @@ STRANGER_START_TEXT = (
 )
 
 
-def build_router(assistant: Assistant, cards: Optional[CardMaker] = None) -> Router:
+def build_router(
+    assistant: Assistant, cards: Optional[CardMaker] = None, burst_seconds: float = 0
+) -> Router:
     router = Router(name="assistant")
     private = F.chat.type == "private"
     owner = F.from_user.id == assistant.settings.owner_id
     poster = ChannelPoster(assistant.settings.channel_id, assistant.generator, cards)
+    inbox = Inbox(poster, assistant.generator, assistant.settings.owner_id, burst_seconds)
 
     @router.business_connection()
     async def business_connection(connection: BusinessConnection) -> None:
@@ -59,9 +63,13 @@ def build_router(assistant: Assistant, cards: Optional[CardMaker] = None) -> Rou
     async def post_button(query: CallbackQuery, bot: Bot) -> None:
         await poster.on_button(bot, query)
 
+    @router.callback_query(F.data.startswith("inbox:"), owner)
+    async def inbox_button(query: CallbackQuery, bot: Bot) -> None:
+        await inbox.on_button(bot, query)
+
     # Last, so that the commands above win. Other people's messages are silently dropped.
     @router.message(private, owner)
-    async def post_request(message: Message, bot: Bot) -> None:
-        await poster.on_request(bot, message)
+    async def owner_message(message: Message, bot: Bot) -> None:
+        await inbox.on_message(bot, message)
 
     return router

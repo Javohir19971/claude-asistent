@@ -153,7 +153,7 @@ def render(card: Card, photo: Optional[bytes]) -> bytes:
 # --- content -----------------------------------------------------------------
 
 
-def _json(text: str) -> Dict[str, Any]:
+def read_json(text: str) -> Dict[str, Any]:
     match = re.search(r"\{.*\}", text, re.DOTALL)
     data = json.loads(match.group(0)) if match else None
     if not isinstance(data, dict):
@@ -176,7 +176,7 @@ class CardMaker:
     async def plan(self, topic: str) -> Optional[Card]:
         """The text of the card and its photos, best first. None if Claude gave nothing usable."""
         try:
-            data = _json(await self.generator.generate(CARD_PLAN_PROMPT, topic))
+            data = read_json(await self.generator.generate(CARD_PLAN_PROMPT, topic))
             card = Card(
                 title=_typography(data.get("title")),
                 accent=_typography(data.get("accent")),
@@ -200,7 +200,7 @@ class CardMaker:
         lines = [f"{i}. {photo.title} | {photo.description}" for i, photo in enumerate(found)]
         prompt = f"Post: {topic}\n\n<photos>\n" + "\n".join(lines) + "\n</photos>"
         try:
-            order = _json(await self.generator.generate(PHOTO_CHOICE_PROMPT, prompt)).get("order")
+            order = read_json(await self.generator.generate(PHOTO_CHOICE_PROMPT, prompt)).get("order")
         except (ClaudeError, ValueError) as error:
             log.error("Could not choose a photo: %s", error)
             return []

@@ -100,6 +100,10 @@ def _profile_is_blank(profile: str) -> bool:
     return True
 
 
+# Messages of the owner that arrive closer together than this are handled as one set.
+BURST_SECONDS = 3
+
+
 async def run_bot(settings: Settings) -> int:
     assistant = build_assistant(settings)
     bot = Bot(settings.bot_token)
@@ -128,7 +132,8 @@ async def run_bot(settings: Settings) -> int:
             log.warning("%s is not filled in; replies will be generic", settings.profile_path)
 
         dispatcher = Dispatcher()
-        dispatcher.include_router(build_router(assistant, CardMaker(assistant.generator)))
+        cards = CardMaker(assistant.generator)
+        dispatcher.include_router(build_router(assistant, cards, BURST_SECONDS))
         await dispatcher.start_polling(bot, allowed_updates=ALLOWED_UPDATES)
         return 0
     finally:

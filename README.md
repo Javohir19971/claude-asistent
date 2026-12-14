@@ -48,6 +48,14 @@ messages are ignored.
    line under the post; CC BY-SA photos are not used.
 5. The bot replies with the exact post and its buttons: publish, other photo, rewrite, cancel.
 
+Several messages at once (for example a forwarded conversation, also up to 100 messages) are not
+separate requests. The bot collects them and shows the buttons "Tahlil qil" and "Tozalash". Claude
+then sorts them into at most 10 topics, and each topic has a button that makes a post. Only text and
+captions are read, not voice messages, files or pictures. Phone numbers, e-mails, usernames, card and
+passport numbers are removed before the text goes to Claude, which is also told to leave out
+everything about particular people; still check each draft. Collected messages are kept in memory
+only, so a restart or deployment clears them.
+
 The style rules are in `assistant/prompts.py`. The contact lines under every post are `FOOTER` in
 `assistant/channel.py`; code adds them, not Claude.
 
@@ -177,6 +185,7 @@ POSIX file modes are skipped on Windows.
 | `assistant/store.py` | JSON storage |
 | `assistant/service.py` | Decisions for each message |
 | `assistant/channel.py` | `/post`: drafts and publishing |
+| `assistant/inbox.py` | Many messages at once: collecting them, topics |
 | `assistant/photos.py` | Photo search |
 | `assistant/card.py` | Picture of a post: plan, choice of photo, drawing |
 | `assistant/assets/` | Logo and the Montserrat font (SIL OFL) |
