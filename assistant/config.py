@@ -6,8 +6,9 @@ import re
 import shutil
 import stat
 from dataclasses import dataclass, field
+from datetime import time
 from pathlib import Path
-from typing import Dict, Mapping, Optional
+from typing import Dict, Mapping, Optional, Tuple
 
 from dotenv import dotenv_values
 
@@ -16,6 +17,7 @@ SETTING_KEYS = (
     "OWNER_ID",
     "AUTO_SEND",
     "CHANNEL_ID",
+    "POST_TIMES",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_BIN",
     "CLAUDE_MODEL",
@@ -56,6 +58,7 @@ class Settings:
     data_dir: Path
     profile_path: Path
     channel_id: str = ""
+    post_times: Tuple[time, ...] = (time(10), time(18))
     from_environment: bool = False
 
     @property
@@ -134,6 +137,13 @@ def load_settings(
     if channel_id and not _CHANNEL_ID.fullmatch(channel_id):
         raise ConfigError(f"CHANNEL_ID must look like @name or -100<digits>. Check {where}.")
 
+    post_times = set()
+    for value in (get("POST_TIMES") or "10:00,18:00").split(","):
+        match = re.fullmatch(r"([01]?[0-9]|2[0-3]):([0-5][0-9])", value.strip())
+        if not match:
+            raise ConfigError(f"POST_TIMES must look like 10:00,18:00. Check {where}.")
+        post_times.add(time(int(match[1]), int(match[2])))
+
     effort = (get("CLAUDE_EFFORT") or "low").lower()
     if effort not in EFFORT_LEVELS:
         raise ConfigError(
@@ -155,6 +165,7 @@ def load_settings(
         data_dir=path("DATA_DIR", "data"),
         profile_path=path("PROFILE_PATH", "profile.md"),
         channel_id=channel_id,
+        post_times=tuple(sorted(post_times)),
         from_environment=source is not None,
     )
 

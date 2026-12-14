@@ -1,7 +1,8 @@
 """Routes Telegram updates to the Assistant."""
 from __future__ import annotations
 
-from typing import Optional
+import asyncio
+from typing import List, Optional
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
@@ -10,6 +11,7 @@ from aiogram.types import BusinessConnection, CallbackQuery, Message
 from .card import CardMaker
 from .channel import ChannelPoster
 from .inbox import Inbox
+from .schedule import PostQueue, QueuedPost
 from .service import Assistant
 
 ALLOWED_UPDATES = ["message", "business_connection", "business_message", "callback_query"]
@@ -21,12 +23,16 @@ STRANGER_START_TEXT = (
 
 
 def build_router(
-    assistant: Assistant, cards: Optional[CardMaker] = None, burst_seconds: float = 0
+    assistant: Assistant,
+    cards: Optional[CardMaker] = None,
+    burst_seconds: float = 0,
+    queue: Optional[PostQueue] = None,
 ) -> Router:
     router = Router(name="assistant")
+    tasks: List["asyncio.Task[None]"] = []
     private = F.chat.type == "private"
     owner = F.from_user.id == assistant.settings.owner_id
-    poster = ChannelPoster(assistant.settings.channel_id, assistant.generator, cards)
+    poster = ChannelPoster(assistant.settings.channel_id, assistant.generator, cards, queue)
     inbox = Inbox(poster, assistant.generator, assistant.settings.owner_id, burst_seconds)
 
     @router.business_connection()
@@ -58,6 +64,24 @@ def build_router(
     @router.message(Command("status"), private, owner)
     async def status(message: Message) -> None:
         await message.answer(assistant.status_text())
+
+    @router.message(Command("navbat"), private, owner)
+    async def show_queue(message: Message) -> None:
+        await message.answer(poster.queue_text())
+
+    if queue:
+
+        @router.startup()
+        async def start_queue(bot: Bot) -> None:
+            async def publish(post: QueuedPost) -> None:
+                await poster.publish_queued(bot, assistant.settings.owner_id, post)
+
+            tasks.append(asyncio.create_task(queue.run(publish)))
+
+        @router.shutdown()
+        async def stop_queue() -> None:
+            for task in tasks:
+                task.cancel()
 
     @router.callback_query(F.data.startswith("post:"), owner)
     async def post_button(query: CallbackQuery, bot: Bot) -> None:

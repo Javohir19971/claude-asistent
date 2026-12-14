@@ -27,6 +27,7 @@ from assistant.handlers import ALLOWED_UPDATES, build_router
 from assistant.language import detect_language
 from assistant.prompts import build_system_prompt, build_user_prompt
 from assistant.retry import RetryRequests
+from assistant.schedule import PostQueue
 from assistant.service import build_assistant, make_claude_cli, read_profile
 from assistant.store import ensure_private_dir
 
@@ -135,7 +136,14 @@ async def run_bot(settings: Settings) -> int:
 
         dispatcher = Dispatcher()
         cards = CardMaker(assistant.generator)
-        dispatcher.include_router(build_router(assistant, cards, BURST_SECONDS))
+        # Railway sets these itself; without a volume its disk is erased by every deployment.
+        on_railway = "RAILWAY_ENVIRONMENT_NAME" in os.environ
+        persistent = not on_railway or "RAILWAY_VOLUME_MOUNT_PATH" in os.environ
+        queue = PostQueue(
+            settings.data_dir / "queue.json", settings.post_times, persistent=persistent
+        )
+        log.info("Posts in the queue: %s, persistent storage: %s", len(queue.posts), persistent)
+        dispatcher.include_router(build_router(assistant, cards, BURST_SECONDS, queue))
         await dispatcher.start_polling(bot, allowed_updates=ALLOWED_UPDATES)
         return 0
     finally:

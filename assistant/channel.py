@@ -29,6 +29,7 @@ from .card import Card, CardMaker
 from .claude_cli import ClaudeError
 from .photos import Photo
 from .prompts import build_post_system_prompt
+from .schedule import PostQueue, QueuedPost, describe_slot
 from .service import Generator
 
 log = logging.getLogger(__name__)
@@ -40,6 +41,8 @@ MAX_CAPTION_UNITS = 1024
 PUBLISH = "post:publish"
 REWRITE = "post:rewrite"
 CANCEL = "post:cancel"
+QUEUE = "post:queue"
+UNQUEUE = "post:unqueue"
 OTHER_PHOTO = "post:photo:"  # followed by the index of the next photo
 
 MAX_CARDS_IN_MEMORY = 50
@@ -149,7 +152,10 @@ async def _send_post(
     )
 
 
-def _keyboard(channel: str, next_photo: Optional[int]) -> InlineKeyboardMarkup:
+def _keyboard(
+    channel: str, next_photo: Optional[int], with_queue: bool = False
+) -> InlineKeyboardMarkup:
+    queue = [[InlineKeyboardButton(text="🕒 Navbatga", callback_data=QUEUE)]] if with_queue else []
     other_photo = []
     if next_photo is not None:
         data = f"{OTHER_PHOTO}{next_photo}"
@@ -157,6 +163,7 @@ def _keyboard(channel: str, next_photo: Optional[int]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=f"✅ Ha, joylash: {channel}", callback_data=PUBLISH)],
+            *queue,
             *other_photo,
             [
                 InlineKeyboardButton(text="🔄 Qayta yozish", callback_data=REWRITE),
@@ -178,8 +185,13 @@ def _next_photo(draft: Message) -> Optional[int]:
 
 class ChannelPoster:
     def __init__(
-        self, channel_id: str, generator: Generator, cards: Optional[CardMaker] = None
+        self,
+        channel_id: str,
+        generator: Generator,
+        cards: Optional[CardMaker] = None,
+        queue: Optional[PostQueue] = None,
     ) -> None:
+        self.queue = queue
         self.channel_id = channel_id
         self.generator = generator
         self.cards = cards  # None: posts without an own photo are text only
@@ -244,6 +256,9 @@ class ChannelPoster:
         if not isinstance(draft, Message) or not text:
             await query.answer("Bu qoralama eskirgan. /post bilan yangisini so'rang.")
             return
+        if query.data == UNQUEUE:
+            await self._unqueue(query, draft)
+            return
         if draft.message_id in self._handled:
             await query.answer("Bu tugma allaqachon bosilgan.")
             return
@@ -252,6 +267,8 @@ class ChannelPoster:
         if query.data == PUBLISH:
             await self._acknowledge(query)
             await self._publish(bot, draft, text)
+        elif query.data == QUEUE:
+            await self._enqueue(query, draft, text)
         elif query.data == REWRITE or (query.data or "").startswith(OTHER_PHOTO):
             source = draft.reply_to_message
             topic = topic_of(source.text or source.caption) if source else ""
@@ -335,7 +352,7 @@ class ChannelPoster:
             text,
             entities,
             photo,
-            reply_markup=_keyboard(self.channel_id, next_photo),
+            reply_markup=_keyboard(self.channel_id, next_photo, self.queue is not None),
             reply_parameters=ReplyParameters(
                 message_id=source_id, allow_sending_without_reply=True
             ),
@@ -420,10 +437,122 @@ class ChannelPoster:
             return
         log.info("Published post %s to %s", post.message_id, self.channel_id)
         await self._remove_buttons(draft)
-        link = ""
-        if self.channel_id.startswith("@"):
-            link = f"\nhttps://t.me/{self.channel_id[1:]}/{post.message_id}"
-        await draft.answer(f"Kanalga joylandi ✅{link}")
+        await draft.answer(f"Kanalga joylandi ✅{self._link(post)}")
+
+    def _link(self, post: Message) -> str:
+        if not self.channel_id.startswith("@"):
+            return ""
+        return f"\nhttps://t.me/{self.channel_id[1:]}/{post.message_id}"
+
+    # --- the queue -------------------------------------------------------
+
+    async def _enqueue(self, query: CallbackQuery, draft: Message, text: str) -> None:
+        queue = self.queue
+        if not queue or not self.channel_id:
+            self._handled.discard(draft.message_id)
+            await query.answer("Navbat yoki kanal sozlanmagan.", show_alert=True)
+            return
+        if any(post.key == draft.message_id for post in queue.posts):
+            await query.answer("Bu post allaqachon navbatda.")
+            return
+        entities = draft.entities or draft.caption_entities or []
+        post = QueuedPost(
+            key=draft.message_id,
+            text=text,
+            entities=[entity.model_dump(mode="json", exclude_none=True) for entity in entities],
+            photo=_photo_of(draft),
+        )
+        queue.add(post)
+        await self._acknowledge(query, "Navbatga qo'yildi")
+        button = InlineKeyboardButton(text="↩️ Navbatdan olish", callback_data=UNQUEUE)
+        await self._set_buttons(draft, InlineKeyboardMarkup(inline_keyboard=[[button]]))
+
+        slot = next(slot for item, slot in zip(queue.posts, queue.slots()) if item is post)
+        note = f"🕒 Navbatga qo'yildi: {describe_slot(slot, queue.now().date())}."
+        if post.expired(slot.date()):
+            note += (
+                f"\n⚠️ Matnda {post.deadline} sanasi bor, navbati esa undan keyin keladi. "
+                "Shoshilinch bo'lsa, navbatdan olib, hozir joylang."
+            )
+        if not queue.persistent:
+            note += (
+                "\n⚠️ Doimiy xotira (Volume) ulanmagan: bot yangilansa yoki qayta ishga tushsa, "
+                "navbat o'chib ketadi."
+            )
+        await draft.answer(note + "\nNavbatni ko'rish: /navbat")
+
+    async def _unqueue(self, query: CallbackQuery, draft: Message) -> None:
+        post = self.queue.remove(draft.message_id) if self.queue else None
+        if not post:
+            await query.answer("Bu post navbatda yo'q: chiqqan yoki o'chirilgan.", show_alert=True)
+            await self._remove_buttons(draft)
+            return
+        self._handled.discard(draft.message_id)
+        await self._acknowledge(query, "Navbatdan olindi")
+        await self._set_buttons(draft, _keyboard(self.channel_id, None, True))
+
+    def queue_text(self) -> str:
+        queue = self.queue
+        if not queue:
+            return "Navbat sozlanmagan."
+        times = ", ".join(f"{moment:%H:%M}" for moment in queue.times)
+        if not queue.posts:
+            return f"Navbat bo'sh. Postlar har kuni {times} da chiqadi."
+        today = queue.now().date()
+        lines = [
+            f"{number}. {describe_slot(slot, today)}: {post.title}"
+            for number, (post, slot) in enumerate(zip(queue.posts, queue.slots()), 1)
+        ]
+        shown = lines[:40] + ([f"… yana {len(lines) - 40} ta"] if len(lines) > 40 else [])
+        return (
+            f"🕒 Navbatda {len(lines)} ta post (har kuni {times}):\n\n"
+            + "\n".join(shown)
+            + "\n\nOlib tashlash uchun post tagidagi «Navbatdan olish» tugmasini bosing."
+        )
+
+    async def publish_queued(self, bot: Bot, owner_id: int, post: QueuedPost) -> None:
+        """Publishes a post that the owner put in the queue, and reports the result."""
+        assert self.queue is not None
+        entities = [MessageEntity.model_validate(entity) for entity in post.entities]
+        if post.expired(self.queue.now().date()):
+            await bot.send_message(
+                owner_id,
+                f"⚠️ Navbatdagi post chiqarilmadi: matnidagi sana ({post.deadline}) o'tib ketgan. "
+                "Baribir kerak bo'lsa, pastdagi tugma bilan joylang.",
+            )
+            keyboard = _keyboard(self.channel_id, None)
+            await _send_post(
+                bot, owner_id, post.text, entities, post.photo, reply_markup=keyboard
+            )
+            return
+        try:
+            message = await _send_post(bot, self.channel_id, post.text, entities, post.photo)
+        except TelegramNetworkError as error:
+            # The request may have arrived, so it is not repeated.
+            log.error("No answer from Telegram while publishing from the queue: %s", error)
+            await bot.send_message(
+                owner_id,
+                f"⚠️ Navbatdagi post uchun Telegramdan javob kelmadi: {post.title}\n"
+                "U chiqqan bo'lishi mumkin, kanalni tekshiring.",
+            )
+            return
+        except TelegramAPIError as error:
+            log.error("Telegram refused a post from the queue: %s", error)
+            self.queue.put_back(post)
+            await bot.send_message(
+                owner_id,
+                f"⚠️ Navbatdagi post chiqmadi: {post.title}\n{error.message}\n\n"
+                "Botning kanaldagi huquqini tekshiring. Keyingi vaqtda yana urinib ko'raman.",
+            )
+            return
+        log.info("Published post %s from the queue", message.message_id)
+        left = len(self.queue.posts)
+        await bot.send_message(
+            owner_id,
+            f"✅ Navbatdagi post chiqdi.{self._link(message)}\n"
+            + (f"Navbatda yana {left} ta." if left else "Navbat tugadi, yangi post qo'shing."),
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
 
     @staticmethod
     async def _acknowledge(query: CallbackQuery, text: Optional[str] = None) -> None:
@@ -433,9 +562,12 @@ class ChannelPoster:
         except TelegramAPIError as error:
             log.warning("Cannot answer a button press: %s", error)
 
+    async def _remove_buttons(self, draft: Message) -> None:
+        await self._set_buttons(draft, None)
+
     @staticmethod
-    async def _remove_buttons(draft: Message) -> None:
+    async def _set_buttons(draft: Message, keyboard: Optional[InlineKeyboardMarkup]) -> None:
         try:
-            await draft.edit_reply_markup(reply_markup=None)
+            await draft.edit_reply_markup(reply_markup=keyboard)
         except TelegramAPIError as error:
-            log.warning("Cannot remove the buttons of a draft: %s", error)
+            log.warning("Cannot change the buttons of a draft: %s", error)

@@ -424,7 +424,8 @@ class Assistant:
             "/pause — to'xtatib turish\n"
             "/resume — davom ettirish\n"
             "/status — hozirgi holat\n"
-            "/post mavzu — kanal uchun post tayyorlash (faqat siz tasdiqlasangiz chiqadi)\n\n"
+            "/post mavzu — kanal uchun post tayyorlash (faqat siz tasdiqlasangiz chiqadi)\n"
+            "/navbat — navbatdagi postlar va vaqtlari\n\n"
             "Bilib qo'ying:\n" + "\n".join(notes)
         )
 

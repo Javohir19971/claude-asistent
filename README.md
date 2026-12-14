@@ -48,6 +48,12 @@ messages are ignored.
    line under the post; CC BY-SA photos are not used.
 5. The bot replies with the exact post and its buttons: publish, other photo, rewrite, cancel.
 
+"Navbatga" approves a post in advance: the bot publishes one post from the queue at each time in
+`POST_TIMES` (default `10:00,18:00`) and reports it to the owner. `/navbat` shows the queue. A post
+whose earliest date has passed by then is not published but sent back. After a downtime, a slot is
+made up for within 2 hours, otherwise the post waits for the next one. The queue is
+`data/queue.json`: on Railway it needs a volume, or every deployment empties it.
+
 Several messages at once (for example a forwarded conversation, also up to 100 messages) are not
 separate requests. The bot collects them and shows the buttons "Tahlil qil" and "Tozalash". Claude
 then sorts them into at most 10 topics, and each topic has a button that makes a post. Only text and
@@ -101,7 +107,7 @@ CLI can add built-in plugins, and they belong in `BUILTIN_PLUGINS` in `assistant
    AUTO_SEND=false
    ```
 
-   Optional: `CHANNEL_ID`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `CLAUDE_TIMEOUT_SECONDS`,
+   Optional: `CHANNEL_ID`, `POST_TIMES`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `CLAUDE_TIMEOUT_SECONDS`,
    `LIMIT_COOLDOWN_MINUTES`, `OWNER_TAKEOVER_MINUTES`, `HISTORY_LIMIT`, and `TZ` (default `Asia/Tashkent`).
    `CLAUDE_BIN`, `DATA_DIR` and `PROFILE_PATH` are not needed.
 6. Add a volume: right-click the canvas (or Cmd/Ctrl+K) → Volume → select the service → mount path
@@ -187,6 +193,7 @@ POSIX file modes are skipped on Windows.
 | `assistant/channel.py` | `/post`: drafts and publishing |
 | `assistant/inbox.py` | Many messages at once: collecting them, topics |
 | `assistant/retry.py` | Repeats Telegram requests that did not arrive |
+| `assistant/schedule.py` | Queue of approved posts and its times |
 | `assistant/photos.py` | Photo search |
 | `assistant/card.py` | Picture of a post: plan, choice of photo, drawing |
 | `assistant/assets/` | Logo and the Montserrat font (SIL OFL) |
