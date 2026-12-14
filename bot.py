@@ -120,6 +120,7 @@ async def run_bot(settings: Settings) -> int:
             log.info("Mode: PREVIEW, replies are only shown in the logs")
         log.info("Claude auth: %s", settings.claude_auth_mode)
         log.info("Claude CLI: %s", settings.claude_bin)
+        log.info("Channel for /post: %s", settings.channel_id or "not set")
         if assistant.state.paused:
             log.warning("The bot is paused. Send /resume to it to continue.")
         if _profile_is_blank(read_profile(settings.profile_path)):

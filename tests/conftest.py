@@ -8,7 +8,7 @@ import pytest
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.methods import GetBusinessConnection, SendMessage
+from aiogram.methods import GetBusinessConnection, SendMessage, SendPhoto
 from aiogram.types import BusinessConnection, Message, Update
 
 from assistant.config import load_settings
@@ -28,24 +28,32 @@ class RecordingSession(BaseSession):
         super().__init__()
         self.requests: List[Any] = []
         self.connections: Dict[str, BusinessConnection] = {}
+        self.fail: Any = None  # exception class for messages to a channel
 
     async def close(self) -> None:
         pass
 
     async def make_request(self, bot: Bot, method: Any, timeout: Optional[int] = None) -> Any:
         self.requests.append(method)
+        posting = isinstance(method, (SendMessage, SendPhoto))
+        if self.fail and posting and isinstance(method.chat_id, str):
+            raise self.fail(method=method, message="refused")
         if isinstance(method, GetBusinessConnection):
             connection = self.connections.get(method.business_connection_id)
             if connection is None:
                 raise TelegramBadRequest(method=method, message="connection not found")
             return connection
-        if isinstance(method, SendMessage):
+        if posting:
             return Message.model_validate(
                 {
                     "message_id": 900_000 + len(self.requests),
                     "date": NOW,
-                    "chat": {"id": method.chat_id, "type": "private"},
-                    "text": method.text,
+                    "chat": (
+                        {"id": -1001, "type": "channel"}
+                        if isinstance(method.chat_id, str)
+                        else {"id": method.chat_id, "type": "private"}
+                    ),
+                    "text": method.text if isinstance(method, SendMessage) else None,
                 },
                 context={"bot": bot},
             )

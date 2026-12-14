@@ -15,6 +15,7 @@ SETTING_KEYS = (
     "TELEGRAM_BOT_TOKEN",
     "OWNER_ID",
     "AUTO_SEND",
+    "CHANNEL_ID",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_BIN",
     "CLAUDE_MODEL",
@@ -32,6 +33,7 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 _TRUE = {"true", "1", "yes", "on"}
 _FALSE = {"false", "0", "no", "off"}
 _BOT_TOKEN = re.compile(r"\d+:\S+")
+_CHANNEL_ID = re.compile(r"@[A-Za-z][A-Za-z0-9_]{3,31}|-100[0-9]+")
 
 
 class ConfigError(Exception):
@@ -53,6 +55,7 @@ class Settings:
     history_limit: int
     data_dir: Path
     profile_path: Path
+    channel_id: str = ""
     from_environment: bool = False
 
     @property
@@ -127,6 +130,10 @@ def load_settings(
     if auto_send not in _TRUE | _FALSE:
         raise ConfigError(f"AUTO_SEND must be true or false. Check {where}.")
 
+    channel_id = get("CHANNEL_ID")
+    if channel_id and not _CHANNEL_ID.fullmatch(channel_id):
+        raise ConfigError(f"CHANNEL_ID must look like @name or -100<digits>. Check {where}.")
+
     effort = (get("CLAUDE_EFFORT") or "low").lower()
     if effort not in EFFORT_LEVELS:
         raise ConfigError(
@@ -147,6 +154,7 @@ def load_settings(
         history_limit=integer("HISTORY_LIMIT", 30, 1),
         data_dir=path("DATA_DIR", "data"),
         profile_path=path("PROFILE_PATH", "profile.md"),
+        channel_id=channel_id,
         from_environment=source is not None,
     )
 

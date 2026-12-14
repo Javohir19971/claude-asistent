@@ -423,7 +423,8 @@ class Assistant:
             "Buyruqlar:\n"
             "/pause — to'xtatib turish\n"
             "/resume — davom ettirish\n"
-            "/status — hozirgi holat\n\n"
+            "/status — hozirgi holat\n"
+            "/post mavzu — kanal uchun post tayyorlash (faqat siz tasdiqlasangiz chiqadi)\n\n"
             "Bilib qo'ying:\n" + "\n".join(notes)
         )
 

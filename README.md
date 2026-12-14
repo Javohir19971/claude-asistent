@@ -30,8 +30,24 @@ has no chat allowlist.
 | Just before an automatic send | Checks again that you have not replied or paused, and asks Telegram whether the connection is yours, enabled and allowed to reply |
 
 Commands, in a direct chat with the bot, for the owner only: `/start` (guide in Uzbek), `/status`,
-`/pause`, `/resume`. Anyone else who sends `/start` gets a short note in Uzbek; their other
+`/pause`, `/resume`, `/post`. Anyone else who sends `/start` gets a short note in Uzbek; their other
 messages are ignored.
+
+## Channel posts
+
+1. Make the bot an admin of the channel with only the right to post messages.
+2. Set `CHANNEL_ID` to `@name`, or to the `-100...` id of a private channel.
+3. Send the bot `/post <topic>`. Include every fact the post needs: Claude cannot look anything up
+   and is told not to invent dates, prices or requirements.
+   For a post with a photo, send the photo with `/post <topic>` as its caption (one photo, not as a
+   file). Telegram allows 1024 characters under a photo, so these texts are shorter.
+4. The bot replies with the exact text of the post and three buttons: publish, rewrite, cancel.
+
+The style rules are in `assistant/prompts.py`. The contact lines under every post are `FOOTER` in
+`assistant/channel.py`; code adds them, not Claude.
+
+A post goes out only when the owner presses the publish button. `AUTO_SEND` and `/pause` do not
+affect this: they are about replies to people. `profile.md` is not used for posts.
 
 ## How Claude is called
 
@@ -72,8 +88,8 @@ CLI can add built-in plugins, and they belong in `BUILTIN_PLUGINS` in `assistant
    AUTO_SEND=false
    ```
 
-   Optional: `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `CLAUDE_TIMEOUT_SECONDS`, `LIMIT_COOLDOWN_MINUTES`,
-   `OWNER_TAKEOVER_MINUTES`, `HISTORY_LIMIT`, and `TZ` (default `Asia/Tashkent`).
+   Optional: `CHANNEL_ID`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `CLAUDE_TIMEOUT_SECONDS`,
+   `LIMIT_COOLDOWN_MINUTES`, `OWNER_TAKEOVER_MINUTES`, `HISTORY_LIMIT`, and `TZ` (default `Asia/Tashkent`).
    `CLAUDE_BIN`, `DATA_DIR` and `PROFILE_PATH` are not needed.
 6. Add a volume: right-click the canvas (or Cmd/Ctrl+K) → Volume → select the service → mount path
    exactly `/app/data` → Deploy. Without it, history, the pause flag and the limit state are lost
@@ -155,6 +171,7 @@ POSIX file modes are skipped on Windows.
 | `assistant/prompts.py` | System and user prompts |
 | `assistant/store.py` | JSON storage |
 | `assistant/service.py` | Decisions for each message |
+| `assistant/channel.py` | `/post`: drafts and publishing |
 | `assistant/handlers.py` | Telegram routing |
 | `profile.md` | Who you are and how you write |
 | `data/` | `history.json`, `seen.json`, `state.json`, `previews.jsonl` (not in git) |

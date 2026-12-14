@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import BusinessConnection, Message
+from aiogram.types import BusinessConnection, CallbackQuery, Message
 
+from .channel import ChannelPoster
 from .service import Assistant
 
-ALLOWED_UPDATES = ["message", "business_connection", "business_message"]
+ALLOWED_UPDATES = ["message", "business_connection", "business_message", "callback_query"]
 
 STRANGER_START_TEXT = (
     "Salom! Bu shaxsiy yordamchi bot va u faqat egasi uchun ishlaydi. "
@@ -19,6 +20,7 @@ def build_router(assistant: Assistant) -> Router:
     router = Router(name="assistant")
     private = F.chat.type == "private"
     owner = F.from_user.id == assistant.settings.owner_id
+    poster = ChannelPoster(assistant.settings.channel_id, assistant.generator)
 
     @router.business_connection()
     async def business_connection(connection: BusinessConnection) -> None:
@@ -49,6 +51,14 @@ def build_router(assistant: Assistant) -> Router:
     @router.message(Command("status"), private, owner)
     async def status(message: Message) -> None:
         await message.answer(assistant.status_text())
+
+    @router.message(Command("post"), private, owner)
+    async def post(message: Message, bot: Bot) -> None:
+        await poster.on_post_command(bot, message)
+
+    @router.callback_query(F.data.startswith("post:"), owner)
+    async def post_button(query: CallbackQuery, bot: Bot) -> None:
+        await poster.on_button(bot, query)
 
     # Every other direct message matches nothing here and is silently dropped.
     return router
