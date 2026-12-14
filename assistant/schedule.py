@@ -29,6 +29,7 @@ _MONTHS = (
 _DAY_MONTH = re.compile(
     r"(?<!\d)(\d{1,2})[- ]?(" + "|".join(_MONTHS) + r")(?:\w*[ ,]+(20\d\d))?", re.IGNORECASE
 )
+_ISO = re.compile(r"(?<!\d)(20\d\d)-(\d\d)-(\d\d)(?!\d)")
 _NUMERIC = re.compile(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(20\d\d)(?!\d)")
 
 
@@ -58,8 +59,10 @@ def find_deadline(text: str, today: date) -> str:
         dates = [_date(y, number, int(day)) for y in years]
         # Without a year the next such day is meant.
         found += [value for value in dates if value and value >= today][:1]
-    for day, month, year in _NUMERIC.findall(text):
-        value = _date(int(year), int(month), int(day))
+    numeric = [(int(y), int(m), int(d)) for d, m, y in _NUMERIC.findall(text)]
+    numeric += [(int(y), int(m), int(d)) for y, m, d in _ISO.findall(text)]
+    for year, month, day in numeric:
+        value = _date(year, month, day)
         if value and value >= today:
             found.append(value)
     return min(found).isoformat() if found else ""

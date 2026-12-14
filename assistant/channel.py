@@ -67,7 +67,8 @@ USAGE_TEXT = (
     "Mavzu va aniq ma'lumotlarni ham yozing. Masalan:\n"
     "Daejin University, Koreya, IELTS 5.5, 40% grant, kontrakt $1500\n\n"
     "Rasmni o'zim topib, World.uz uslubida tayyorlayman. O'zingizning rasmingiz bo'lsa, "
-    "shu matnni rasm izohiga yozib yuboring."
+    "shu matnni rasm izohiga yozib yuboring.\n\n"
+    "PDF, Word yoki Excel fayl yuborsangiz, undan post mavzularini topib beraman."
 )
 PHOTO_ONLY_TEXT = "Faqat bitta rasm bilan ishlay olaman. Uni fayl qilib emas, rasm qilib yuboring."
 NO_CHANNEL_TEXT = "Kanal sozlanmagan. Sozlamalarga CHANNEL_ID=@kanal_nomi qo'shing."

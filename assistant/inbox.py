@@ -1,7 +1,7 @@
 """Collects many messages from the owner and turns them into topics for channel posts.
 
 One message is a post request and goes straight to the ChannelPoster. Several messages at once, such
-as a forwarded conversation, are collected; a button then asks Claude to sort them into topics.
+as a forwarded conversation, and documents are collected; a button then asks Claude to sort them into topics.
 Each topic is sent as a message with its facts and a button that makes a post from it.
 
 The collected messages are kept only in memory, because they may be conversations with customers.
@@ -21,6 +21,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from .card import read_json
 from .channel import ChannelPoster
 from .claude_cli import ClaudeError
+from .files import FileProblem, is_document, read_document
 from .prompts import build_topics_prompt
 from .service import Generator
 
@@ -32,6 +33,7 @@ MAKE_POST = "inbox:post"
 
 PART_CHARS = 40_000  # for one Claude call
 MAX_CHARS = 200_000
+FILE_PIECE_CHARS = 8_000  # a long document is split, so that it fits into several calls
 MAX_TOPICS = 10
 MAX_TITLE, MAX_FACTS = 120, 3000
 
@@ -82,6 +84,21 @@ def parse_topics(answer: str) -> List[Topic]:
     return topics[:MAX_TOPICS]
 
 
+def _pieces(text: str) -> List[str]:
+    """Splits a long text, at the ends of lines where possible."""
+    pieces = []
+    while len(text) > FILE_PIECE_CHARS:
+        cut = text.rfind("\n", FILE_PIECE_CHARS // 2, FILE_PIECE_CHARS)
+        cut = cut if cut > 0 else FILE_PIECE_CHARS
+        pieces.append(text[:cut].strip())
+        text = text[cut:]
+    return [piece for piece in [*pieces, text.strip()] if piece]
+
+
+def _has_document(message: Message) -> bool:
+    return bool(message.document and is_document(message.document))
+
+
 def _parts(items: List[Item]) -> List[str]:
     parts = [""]
     for item in items:
@@ -119,37 +136,47 @@ class Inbox:
         self._burst = []
 
         album = message.media_group_id and not message.forward_origin
+        documents = any(_has_document(item) for item in burst)
         single = len(burst) == 1 and not (message.forward_origin and self._items)
-        if single or (album and all(m.media_group_id == message.media_group_id for m in burst)):
+        if not documents and (
+            single or (album and all(m.media_group_id == message.media_group_id for m in burst))
+        ):
             for item in burst:
                 await self.poster.on_request(bot, item)
             return
-        await self._collect(message, burst)
+        await self._collect(bot, message, burst)
 
-    async def _collect(self, last: Message, burst: List[Message]) -> None:
-        unread = 0
+    async def _collect(self, bot: Bot, last: Message, burst: List[Message]) -> None:
+        unread = files = 0
         full = False
-        size = sum(len(item.text) for item in self._items)
+        note = ""
+        if any(_has_document(message) for message in burst):
+            await last.answer("📄 Faylni o'qiyapman, biroz kuting…")
         for message in burst:
             text = (message.text or message.caption or "").strip()
-            if not text:
+            if text:
+                full |= not self._add(message, self._sender(message), [text])
+            if message.document and _has_document(message):
+                try:
+                    content = await read_document(bot, message.document)
+                except FileProblem as problem:
+                    note += f"\n⚠️ {message.document.file_name}: {problem}."
+                else:
+                    files += 1
+                    full |= not self._add(message, "file", _pieces(content))
+            elif not text:
                 unread += 1
-            elif size + len(text) > MAX_CHARS:
-                full = True
-            else:
-                size += len(text)
-                text = hide_private(text).replace("</", "< /")
-                self._items.append(Item(message.message_id, self._sender(message), text))
-        note = ""
+        if files:
+            note += f"\n📄 {files} ta fayl o'qildi."
         if unread:
-            note += f"\n{unread} tasida matn yo'q (rasm, ovoz yoki fayl), ularni o'qiy olmayman."
+            note += f"\n{unread} tasida matn yo'q (rasm, ovoz yoki boshqa fayl), ularni o'qiy olmayman."
         if full:
             note += "\nJoy to'ldi, qolganlari sig'madi. Avval shularni tahlil qiling."
         if not self._items:
             await last.answer("Bu xabarlarda matn topilmadi." + note)
             return
         await last.answer(
-            f"📥 {len(self._items)} ta xabar yig'ildi.{note}\n\n"
+            f"📥 {self._count()} ta xabar yig'ildi.{note}\n\n"
             "Yana yuborishingiz mumkin. Hammasi tayyor bo'lsa, «Tahlil qil» tugmasini bosing.",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
@@ -158,6 +185,20 @@ class Inbox:
                 ]
             ),
         )
+
+    def _add(self, message: Message, sender: str, texts: List[str]) -> bool:
+        """False if not everything fits."""
+        size = sum(len(item.text) for item in self._items)
+        for text in texts:
+            size += len(text)
+            if size > MAX_CHARS:
+                return False
+            text = hide_private(text).replace("</", "< /")
+            self._items.append(Item(message.message_id, sender, text))
+        return True
+
+    def _count(self) -> int:
+        return len({item.message_id for item in self._items})
 
     def _sender(self, message: Message) -> str:
         """Who wrote it, without a name: Claude needs to tell answers from questions."""
@@ -192,8 +233,9 @@ class Inbox:
                 self._analyzing = False
 
     async def _analyze(self, message: Message) -> None:
+        count = self._count()
         items, self._items = self._items, []
-        await message.answer(f"{len(items)} ta xabarni o'qiyapman, 1-2 daqiqa kuting…")
+        await message.answer(f"{count} ta xabarni o'qiyapman, 1-2 daqiqa kuting…")
         system_prompt = build_topics_prompt(datetime.now().astimezone())
         topics: List[Topic] = []
         try:

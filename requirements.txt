@@ -1,3 +1,6 @@
 aiogram>=3.13,<4
 python-dotenv>=1.0
 pillow>=11,<13
+pypdf>=5,<7
+openpyxl>=3.1,<4
+defusedxml>=0.7,<1

@@ -36,6 +36,7 @@ def make_queue(path, hour=9, minute=0, day=14, **kwargs):
         ("Ariza 20-dekabrgacha, o'qish 1 Sentabr 2027", "2026-12-20"),
         ("Muddat: 15.02.2027", "2027-02-15"),
         ("Qabul 1-mart 2026 da tugagan", ""),
+        ("Muddat: 2027-02-15", "2027-02-15"),
         ("31-fevral", ""),
         ("IELTS 5.5, kontrakt $1500, 40% grant", ""),
     ],

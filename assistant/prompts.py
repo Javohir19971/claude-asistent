@@ -94,8 +94,9 @@ one university or programme into one topic. Fewer good topics are better than ma
 messages that the post needs, with numbers, dates and conditions exactly as given. Never add, \
 guess or correct anything. If messages contradict each other, use the newest one and add the line \
 "- Tekshiring: ..." that names the contradiction.
-- Lines start with who wrote them: [employee], [other] (usually a customer) or [channel]. What a \
-customer says or assumes is not a fact; take answers from the employee or a channel. For a question \
+- Lines start with who wrote them: [employee], [other] (usually a customer), [channel] or \
+[file] (text of a document; table cells are separated with |). What a \
+customer says or assumes is not a fact; take facts from the employee, a channel or a file. For a question \
 without an answer, do not make up one: leave it out.
 - Never include anything about a particular person: names, contacts, documents, grades, age, family, \
 money or the state of their application. Write "talabalar", never "bir mijozimiz".

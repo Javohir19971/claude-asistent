@@ -56,8 +56,9 @@ made up for within 2 hours, otherwise the post waits for the next one. The queue
 
 Several messages at once (for example a forwarded conversation, also up to 100 messages) are not
 separate requests. The bot collects them and shows the buttons "Tahlil qil" and "Tozalash". Claude
-then sorts them into at most 10 topics, and each topic has a button that makes a post. Only text and
-captions are read, not voice messages, files or pictures. Phone numbers, e-mails, usernames, card and
+then sorts them into at most 10 topics, and each topic has a button that makes a post. Text,
+captions and documents (`.pdf`, `.docx`, `.xlsx`, `.txt`, `.csv`, up to 20 MB) are read; voice
+messages, pictures and scanned documents are not. Phone numbers, e-mails, usernames, card and
 passport numbers are removed before the text goes to Claude, which is also told to leave out
 everything about particular people; still check each draft. Collected messages are kept in memory
 only, so a restart or deployment clears them.
@@ -193,6 +194,7 @@ POSIX file modes are skipped on Windows.
 | `assistant/channel.py` | `/post`: drafts and publishing |
 | `assistant/inbox.py` | Many messages at once: collecting them, topics |
 | `assistant/retry.py` | Repeats Telegram requests that did not arrive |
+| `assistant/files.py` | Text of PDF, Word and Excel files |
 | `assistant/schedule.py` | Queue of approved posts and its times |
 | `assistant/photos.py` | Photo search |
 | `assistant/card.py` | Picture of a post: plan, choice of photo, drawing |
