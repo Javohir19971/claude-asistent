@@ -73,7 +73,8 @@ def test_button_presses_are_requested_from_telegram():
 def test_topic_of():
     assert topic_of("/post Bir\nikki") == "Bir\nikki"
     assert topic_of("/post@some_bot Bir") == "Bir"
-    assert topic_of("/post") == topic_of("salom dunyo") == topic_of(None) == ""
+    assert topic_of("Bir ikki") == "Bir ikki"
+    assert topic_of("/post") == topic_of("/boshqa Bir") == topic_of(None) == ""
 
 
 async def test_draft_is_shown_only_to_the_owner(make_harness):
@@ -252,3 +253,29 @@ async def test_footer_links_survive_publishing(make_harness):
     await press(h, PUBLISH, text=draft.text, entities=entities)
     post = next(m for m in h.session.sent if m.chat_id == CHANNEL)
     assert (post.text, [e.url for e in post.entities]) == (draft.text, list(links.values()))
+
+
+async def test_the_command_is_optional(make_harness):
+    h = make_harness("Matnli", "Rasmli", CHANNEL_ID=CHANNEL)
+    await h.direct_message("Koreya, IELTS 5.5")
+    assert h.session.sent[-1].text == "Matnli" + FOOTER_TEXT
+    await send_with_caption(h, "Koreya, IELTS 5.5", photo=PHOTO)
+    assert photos(h)[0].caption == "Rasmli" + FOOTER_TEXT
+    assert published(h) == []
+
+
+async def test_photo_without_a_caption_gets_a_hint(make_harness):
+    h = make_harness(CHANNEL_ID=CHANNEL)
+    await send_with_caption(h, None, photo=PHOTO)
+    assert h.session.sent[-1].text == USAGE_TEXT
+    count = len(h.session.sent)
+    await send_with_caption(h, None, photo=PHOTO, media_group_id="1")
+    assert len(h.session.sent) == count
+    assert h.generator.calls == []
+
+
+async def test_plain_messages_of_strangers_are_ignored(make_harness):
+    h = make_harness(CHANNEL_ID=CHANNEL)
+    await h.direct_message("Koreya", from_id=FRIEND)
+    assert h.session.requests == []
+    assert h.generator.calls == []

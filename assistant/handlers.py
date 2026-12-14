@@ -52,13 +52,13 @@ def build_router(assistant: Assistant) -> Router:
     async def status(message: Message) -> None:
         await message.answer(assistant.status_text())
 
-    @router.message(Command("post"), private, owner)
-    async def post(message: Message, bot: Bot) -> None:
-        await poster.on_post_command(bot, message)
-
     @router.callback_query(F.data.startswith("post:"), owner)
     async def post_button(query: CallbackQuery, bot: Bot) -> None:
         await poster.on_button(bot, query)
 
-    # Every other direct message matches nothing here and is silently dropped.
+    # Last, so that the commands above win. Other people's messages are silently dropped.
+    @router.message(private, owner)
+    async def post_request(message: Message, bot: Bot) -> None:
+        await poster.on_request(bot, message)
+
     return router

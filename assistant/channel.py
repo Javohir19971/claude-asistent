@@ -50,16 +50,19 @@ FOOTER_TEXT = "\n\n" + "".join(text for text, _ in FOOTER)
 
 USAGE_TEXT = (
     "Mavzu va aniq ma'lumotlarni ham yozing. Masalan:\n"
-    "/post Daejin University, Koreya, IELTS 5.5, 40% grant, kontrakt $1500\n\n"
-    "Rasmli post uchun shu buyruqni rasm izohiga yozing."
+    "Daejin University, Koreya, IELTS 5.5, 40% grant, kontrakt $1500\n\n"
+    "Rasmli post uchun shu matnni rasm bilan birga, uning izohiga yozing."
 )
 PHOTO_ONLY_TEXT = "Faqat bitta rasm bilan ishlay olaman. Uni fayl qilib emas, rasm qilib yuboring."
 NO_CHANNEL_TEXT = "Kanal sozlanmagan. Sozlamalarga CHANNEL_ID=@kanal_nomi qo'shing."
 
 
 def topic_of(text: Optional[str]) -> str:
-    """The text after the /post command."""
-    parts = (text or "").split(maxsplit=1)
+    """The request without the optional /post in front. Other commands are not requests."""
+    text = (text or "").strip()
+    if not text.startswith("/"):
+        return text
+    parts = text.split(maxsplit=1)
     if len(parts) < 2 or parts[0].split("@")[0].lower() != "/post":
         return ""
     return parts[1].strip()
@@ -124,7 +127,10 @@ class ChannelPoster:
         # Drafts already handled or being handled: a double tap must not publish twice.
         self._handled: Set[int] = set()
 
-    async def on_post_command(self, bot: Bot, message: Message) -> None:
+    async def on_request(self, bot: Bot, message: Message) -> None:
+        """Any message of the owner that is not another command, with or without /post."""
+        if message.media_group_id and not message.caption:
+            return  # the rest of an album; the photo with the caption gets the answer
         if not self.channel_id:
             await message.answer(NO_CHANNEL_TEXT)
             return

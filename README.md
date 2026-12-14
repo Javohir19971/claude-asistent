@@ -37,9 +37,10 @@ messages are ignored.
 
 1. Make the bot an admin of the channel with only the right to post messages.
 2. Set `CHANNEL_ID` to `@name`, or to the `-100...` id of a private channel.
-3. Send the bot `/post <topic>`. Include every fact the post needs: Claude cannot look anything up
+3. Send the bot `/post <topic>`, or just the topic: every message of the owner that is not another
+   command is a post request. Include every fact the post needs: Claude cannot look anything up
    and is told not to invent dates, prices or requirements.
-   For a post with a photo, send the photo with `/post <topic>` as its caption (one photo, not as a
+   For a post with a photo, send the photo with the topic as its caption (one photo, not as a
    file). Telegram allows 1024 characters under a photo, so these texts are shorter.
 4. The bot replies with the exact text of the post and three buttons: publish, rewrite, cancel.
 
