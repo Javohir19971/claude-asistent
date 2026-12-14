@@ -26,6 +26,7 @@ from assistant.config import (
 from assistant.handlers import ALLOWED_UPDATES, build_router
 from assistant.language import detect_language
 from assistant.prompts import build_system_prompt, build_user_prompt
+from assistant.retry import RetryRequests
 from assistant.service import build_assistant, make_claude_cli, read_profile
 from assistant.store import ensure_private_dir
 
@@ -107,6 +108,7 @@ BURST_SECONDS = 3
 async def run_bot(settings: Settings) -> int:
     assistant = build_assistant(settings)
     bot = Bot(settings.bot_token)
+    bot.session.middleware(RetryRequests())
     try:
         try:
             me = await bot.me()

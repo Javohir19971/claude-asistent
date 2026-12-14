@@ -186,6 +186,7 @@ POSIX file modes are skipped on Windows.
 | `assistant/service.py` | Decisions for each message |
 | `assistant/channel.py` | `/post`: drafts and publishing |
 | `assistant/inbox.py` | Many messages at once: collecting them, topics |
+| `assistant/retry.py` | Repeats Telegram requests that did not arrive |
 | `assistant/photos.py` | Photo search |
 | `assistant/card.py` | Picture of a post: plan, choice of photo, drawing |
 | `assistant/assets/` | Logo and the Montserrat font (SIL OFL) |
