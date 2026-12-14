@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageStat
 
 from .claude_cli import ClaudeError
 from .photos import Photo, PhotoError, PhotoSearch
@@ -33,6 +33,7 @@ SCALE = 2  # drawn larger, then reduced, for smooth edges
 WIDTH, HEIGHT, MARGIN = 1080, 1350, 84
 PHOTO_HEIGHT = 900
 TRACKING = -0.02
+MIN_BRIGHTNESS = 70  # of 255; the brand book asks for bright daylight photos
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,8 @@ def render(card: Card, photo: Optional[bytes]) -> bytes:
                 (WIDTH * SCALE, PHOTO_HEIGHT * SCALE),
                 Image.Resampling.LANCZOS,
             )
+        if ImageStat.Stat(picture.convert("L")).mean[0] < MIN_BRIGHTNESS:
+            raise PhotoError("too dark")
         # Darker at the top, so that the white logo can be read on a bright sky.
         shade = Image.new("L", (1, PHOTO_HEIGHT))
         shade.putdata([round(max(0, 1 - y / 330) * 175 + 25) for y in range(PHOTO_HEIGHT)])

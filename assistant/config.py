@@ -16,7 +16,6 @@ SETTING_KEYS = (
     "OWNER_ID",
     "AUTO_SEND",
     "CHANNEL_ID",
-    "PEXELS_API_KEY",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_BIN",
     "CLAUDE_MODEL",
@@ -57,7 +56,6 @@ class Settings:
     data_dir: Path
     profile_path: Path
     channel_id: str = ""
-    pexels_key: str = field(default="", repr=False)
     from_environment: bool = False
 
     @property
@@ -157,7 +155,6 @@ def load_settings(
         data_dir=path("DATA_DIR", "data"),
         profile_path=path("PROFILE_PATH", "profile.md"),
         channel_id=channel_id,
-        pexels_key=get("PEXELS_API_KEY"),
         from_environment=source is not None,
     )
 

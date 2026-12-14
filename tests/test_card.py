@@ -12,14 +12,7 @@ from assistant.card import Card, CardMaker, _fit, render
 from assistant.channel import CREDIT_PREFIX, FOOTER_TEXT, OTHER_PHOTO, PUBLISH, REWRITE
 from assistant.claude_cli import ClaudeError
 from assistant.handlers import build_router
-from assistant.photos import (
-    Photo,
-    PhotoError,
-    PhotoSearch,
-    parse_commons,
-    parse_openverse,
-    parse_pexels,
-)
+from assistant.photos import API, Photo, PhotoError, PhotoSearch, parse
 
 from .conftest import NOW, OWNER, FakeGenerator
 
@@ -124,89 +117,51 @@ def test_titles_fit_or_are_refused():
         _fit("so‘z " * 60)
 
 
-# --- licences ---------------------------------------------------------------
+# --- search -----------------------------------------------------------------
 
 
-def commons_page(license, width=2000, url="https://thumb.wikimedia.org/a.jpg"):
+def item(**changes):
     return {
-        "title": "File:Gate.jpg",
-        "imageinfo": [
-            {
-                "width": width,
-                "height": 1200,
-                "thumburl": url,
-                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Gate.jpg",
-                "extmetadata": {
-                    "LicenseShortName": {"value": license},
-                    "Artist": {"value": '<a href="x">Kim &amp; Lee</a>'},
-                },
-            }
-        ],
-    }
-
-
-@pytest.mark.parametrize(
-    ("license", "accepted"),
-    [
-        ("CC0", True),
-        ("Public domain", True),
-        ("CC BY 4.0", True),
-        ("CC BY-SA 4.0", False),
-        ("CC BY-NC 2.0", False),
-        ("GFDL", False),
-        ("", False),
-    ],
-)
-def test_commons_licenses(license, accepted):
-    found = parse_commons({"query": {"pages": {"1": commons_page(license)}}})
-    assert bool(found) == accepted
-    if found:
-        assert (found[0].title, found[0].author) == ("Gate.jpg", "Kim & Lee")
-
-
-def test_small_and_foreign_images_are_skipped():
-    pages = {
-        "1": commons_page("CC0", width=500),
-        "2": commons_page("CC0", url="https://evil.test/a.jpg"),
-        "3": commons_page("CC0", url="http://thumb.wikimedia.org/a.jpg"),
-    }
-    assert parse_commons({"query": {"pages": pages}}) == []
-    assert parse_commons({"error": {"code": "busy"}}) == []
-
-
-def test_openverse():
-    item = {
-        "title": "Budapest",
+        "title": "Budapest &amp; Danube",
         "creator": "Anna",
         "license": "by",
         "license_version": "2.0",
         "width": 1024,
         "height": 683,
-        "url": "https://live.staticflickr.com/1.jpg",
+        "thumbnail": API + "1/thumb/",
         "foreign_landing_url": "https://www.flickr.com/1",
         "tags": [{"name": "danube"}],
+        **changes,
     }
-    results = [item, {**item, "license": "by-sa"}, {**item, "license": "by-nc"}]
-    [found] = parse_openverse({"results": results})
-    assert (found.license, found.description) == ("CC BY 2.0", "danube")
 
 
-def test_pexels():
-    item = {
-        "width": 6000,
-        "height": 4000,
-        "url": "https://www.pexels.com/photo/1/",
-        "photographer": "Anna",
-        "alt": "Parliament in Budapest",
-        "src": {"large2x": "https://images.pexels.com/photos/1/1.jpeg?w=940&dpr=2"},
-    }
-    [found] = parse_pexels({"photos": [item, {**item, "width": 300}, {**item, "src": {}}]})
-    assert (found.title, found.license) == ("Parliament in Budapest", "Pexels")
+def test_parse():
+    [found] = parse({"results": [item()]})
+    assert (found.title, found.license) == ("Budapest & Danube", "CC BY 2.0")
+    assert found.description == "danube"
+    assert found.image_url == API + "1/thumb/?full_size=true"
 
 
-async def test_a_service_that_refuses_is_left_alone():
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"license": "by-sa"},
+        {"license": "by-nc"},
+        {"license": "by-nd"},
+        {"license": None},
+        {"width": 500},
+        {"height": None},
+        {"thumbnail": None},
+        {"thumbnail": "https://evil.test/1/thumb/"},
+    ],
+)
+def test_unsuitable_results_are_skipped(changes):
+    assert parse({"results": [item(**changes)]}) == []
+
+
+async def test_after_a_refusal_the_service_is_left_alone():
     class Response:
-        status = 403
+        status = 429
 
         async def __aenter__(self):
             return self
@@ -222,11 +177,16 @@ async def test_a_service_that_refuses_is_left_alone():
             return Response()
 
     search, session = PhotoSearch(), Session()
-    assert await search._commons(session, "a") == []
-    assert await search._commons(session, "b") == []
+    assert await search._search(session, "a") is None
+    assert await search._search(session, "b") is None
     assert session.calls == 1
-    assert await search._pexels(session, "a") == []  # no key, no request
-    assert session.calls == 1
+    with pytest.raises(PhotoError):
+        await search.download(parse({"results": [item()]})[0])
+
+
+def test_dark_photos_are_refused():
+    with pytest.raises(PhotoError):
+        render(Card("Vengriya", "", ""), jpeg(color=(10, 10, 30)))
 
 
 # --- planning ---------------------------------------------------------------

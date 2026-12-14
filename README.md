@@ -43,9 +43,8 @@ messages are ignored.
    For a post with a photo, send the photo with the topic as its caption (one photo, not as a
    file). Telegram allows 1024 characters under a photo, so these texts are shorter.
 4. Without a photo of your own, the bot finds one and makes a World.uz card from it: photo, logo,
-   country tag and title. Set `PEXELS_API_KEY` (free) for this. Wikimedia Commons and Openverse are
-   asked too, but they often refuse automated clients. Claude chooses from the photo captions and
-   cannot see the photos, so check that the photo shows the right place. Pexels and CC BY photos get a credit
+   country tag and title. The photos come from Openverse, which needs no key. Claude chooses from the photo captions and
+   cannot see the photos, so check that the photo shows the right place. CC BY photos get a credit
    line under the post; CC BY-SA photos are not used.
 5. The bot replies with the exact post and its buttons: publish, other photo, rewrite, cancel.
 
@@ -94,7 +93,7 @@ CLI can add built-in plugins, and they belong in `BUILTIN_PLUGINS` in `assistant
    AUTO_SEND=false
    ```
 
-   Optional: `CHANNEL_ID`, `PEXELS_API_KEY`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `CLAUDE_TIMEOUT_SECONDS`,
+   Optional: `CHANNEL_ID`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `CLAUDE_TIMEOUT_SECONDS`,
    `LIMIT_COOLDOWN_MINUTES`, `OWNER_TAKEOVER_MINUTES`, `HISTORY_LIMIT`, and `TZ` (default `Asia/Tashkent`).
    `CLAUDE_BIN`, `DATA_DIR` and `PROFILE_PATH` are not needed.
 6. Add a volume: right-click the canvas (or Cmd/Ctrl+K) → Volume → select the service → mount path

@@ -91,16 +91,16 @@ def _photo_of(message: Message) -> Optional[str]:
 
 @dataclass(frozen=True)
 class Credit:
-    """Who made the photo. CC BY requires it and Pexels asks for it, so rewriting keeps it."""
+    """Who made the photo. CC BY requires it, so rewriting keeps it."""
 
     label: str
     url: str
 
 
 def _credit_for(photo: Photo) -> Optional[Credit]:
-    if not photo.license.startswith(("CC BY", "Pexels")):
+    if not photo.license.startswith("CC BY"):
         return None
-    author = (photo.author or "Wikimedia Commons")[:30]
+    author = (photo.author or "Openverse")[:30]
     return Credit(f"{author}, {photo.license[:20]}", photo.page_url)
 
 
