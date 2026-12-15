@@ -397,7 +397,7 @@ class ChannelPoster:
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         text, entities = _compose(body, credit)
-        return await _send_post(
+        draft = await _send_post(
             bot,
             chat_id,
             text,
@@ -408,6 +408,10 @@ class ChannelPoster:
                 message_id=source_id, allow_sending_without_reply=True
             ),
         )
+        if draft.photo:
+            largest = draft.photo[-1]
+            log.info("Draft picture kept by Telegram: %sx%s", largest.width, largest.height)
+        return draft
 
     async def _show_card(
         self, bot: Bot, chat_id: int, source_id: int, body: str, card: Card, start: int

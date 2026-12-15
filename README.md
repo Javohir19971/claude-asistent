@@ -43,7 +43,9 @@ messages are ignored.
    For a post with a photo, send the photo with the topic as its caption (one photo, not as a
    file). Telegram allows 1024 characters under a photo, so these texts are shorter.
 4. Without a photo of your own, the bot finds one and makes a World.uz card from it: photo, logo,
-   country tag and title. The photos come from Openverse, which needs no key. Claude chooses from the photo captions and
+   country tag and title. The photos come from Openverse, which needs no key; large photos are searched first, and
+   Wikimedia Commons photos are fetched from Commons in high resolution (its requests name
+   `https://world.uz` as the contact, as Commons asks). Cards are sent at 2160x2700. Claude chooses from the photo captions and
    cannot see the photos, so check that the photo shows the right place. CC BY photos get a credit
    line under the post; CC BY-SA photos are not used.
 5. The bot replies with the exact post and its buttons: publish, other photo, rewrite, cancel.

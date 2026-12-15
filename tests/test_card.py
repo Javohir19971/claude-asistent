@@ -105,9 +105,9 @@ async def press(h, draft, data, message_id=50):
 def test_render_size(data):
     card = Card("Daejin Universityda o‘qishni boshlang", "o‘qishni", "Janubiy Koreya")
     with Image.open(io.BytesIO(render(card, data))) as image:
-        assert (image.format, image.size) == ("JPEG", (1080, 1350))
-        assert image.getpixel((1000, 1300))[2] > 180  # blue below
-        assert (image.getpixel((540, 700))[1] > 90) == bool(data)  # the green photo above
+        assert (image.format, image.size) == ("JPEG", (2160, 2700))
+        assert image.getpixel((2000, 2600))[2] > 180  # blue below
+        assert (image.getpixel((1080, 1400))[1] > 90) == bool(data)  # the green photo above
 
 
 def test_titles_fit_or_are_refused():
@@ -285,3 +285,75 @@ async def test_without_photos_or_plan_the_post_still_comes(make_harness):
     await h.direct_message("Daejin")
     assert h.session.sent[-1].text == "Matn" + FOOTER_TEXT
     assert len(drafts(h)) == 1
+
+
+def test_commons_photos_know_their_file():
+    [found] = parse(
+        {
+            "results": [
+                item(
+                    source="wikimedia",
+                    url="https://upload.wikimedia.org/wikipedia/commons/a/ab/Budapest%20view.jpg",
+                    width=4000,
+                )
+            ]
+        }
+    )
+    assert (found.commons_file, found.width) == ("Budapest view.jpg", 4000)
+    assert parse({"results": [item(source="flickr", url="https://upload.wikimedia.org/x.jpg")]})[
+        0
+    ].commons_file == ""
+
+
+async def test_large_photos_are_searched_first(monkeypatch):
+    calls = []
+
+    async def fake_search(session, query, large=False):
+        calls.append((query, large))
+        url = f"https://www.flickr.com/{query}{large}"
+        return {"results": [item(foreign_landing_url=url)] * (10 if query == "many" else 1)}
+
+    search = PhotoSearch()
+    monkeypatch.setattr(search, "_search", fake_search)
+    await search.find(["many", "few"])
+    assert calls == [("many", True), ("few", True), ("few", False)]
+
+
+async def test_commons_copy_is_preferred_and_openverse_is_the_fallback(monkeypatch):
+    search = PhotoSearch()
+    photo = Photo("a", "b", "CC0", "https://x.test/a", API + "1/thumb/?full_size=true",
+                  commons_file="A.jpg")
+    answers = [b"large", PhotoError("HTTP 404")]
+
+    async def commons(name, width):
+        assert (name, width) == ("A.jpg", 2160)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async def openverse(photo):
+        return b"small"
+
+    monkeypatch.setattr(search, "_download_from_commons", commons)
+    monkeypatch.setattr(search, "_download_from_openverse", openverse)
+    assert await search.download(photo) == b"large"
+    assert await search.download(photo) == b"small"
+
+
+def test_small_photos_are_enlarged_without_errors():
+    card = Card("Vengriya", "", "")
+    with Image.open(io.BytesIO(render(card, jpeg((800, 600))))) as image:
+        assert image.size == (2160, 2700)
+
+
+@pytest.mark.parametrize(
+    "size, width",
+    [((6000, 4000), 2700), ((6000, 1000), 6000), ((4000, 6000), 2160), ((1500, 1000), 1500),
+     ((0, 0), 2160)],
+)
+def test_commons_copy_covers_the_card(size, width):
+    from assistant.photos import _copy_width
+
+    photo = Photo("a", "b", "CC0", "p", "i", width=size[0], height=size[1])
+    assert _copy_width(photo) == width

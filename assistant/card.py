@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageStat
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
 from .claude_cli import ClaudeError
 from .photos import Photo, PhotoError, PhotoSearch
@@ -29,7 +29,7 @@ MIDNIGHT_BLUE = (11, 34, 117)
 PIN_RED = (217, 45, 67)
 WHITE = (255, 255, 255)
 
-SCALE = 2  # drawn larger, then reduced, for smooth edges
+SCALE = 2  # drawn and sent at twice the size: Telegram keeps up to 2560 px, so it stays sharp
 WIDTH, HEIGHT, MARGIN = 1080, 1350, 84
 PHOTO_HEIGHT = 900
 TRACKING = -0.02
@@ -99,12 +99,14 @@ def render(card: Card, photo: Optional[bytes]) -> bytes:
     """JPEG of the card. Without a photo the whole card is blue."""
     image = Image.new("RGB", (WIDTH * SCALE, HEIGHT * SCALE), ROYAL_BLUE)
     if photo:
+        size = (WIDTH * SCALE, PHOTO_HEIGHT * SCALE)
         with Image.open(io.BytesIO(photo)) as source:
-            picture = ImageOps.fit(
-                ImageOps.exif_transpose(source).convert("RGB"),
-                (WIDTH * SCALE, PHOTO_HEIGHT * SCALE),
-                Image.Resampling.LANCZOS,
-            )
+            source = ImageOps.exif_transpose(source).convert("RGB")
+            # How much the cropped photo is enlarged; small photos look soft without sharpening.
+            enlarged = max(size[0] / source.width, size[1] / source.height)
+            picture = ImageOps.fit(source, size, Image.Resampling.LANCZOS)
+        if enlarged > 1.2:
+            picture = picture.filter(ImageFilter.UnsharpMask(radius=2 * SCALE, percent=70, threshold=2))
         if ImageStat.Stat(picture.convert("L")).mean[0] < MIN_BRIGHTNESS:
             raise PhotoError("too dark")
         # Darker at the top, so that the white logo can be read on a bright sky.
@@ -146,7 +148,8 @@ def render(card: Card, photo: Optional[bytes]) -> bytes:
         baseline += round(size * 1.1)
 
     output = io.BytesIO()
-    image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS).save(output, "JPEG", quality=93)
+    # 4:4:4, so that the red underline and the text edges stay crisp.
+    image.save(output, "JPEG", quality=92, subsampling=0, optimize=True)
     return output.getvalue()
 
 
@@ -197,7 +200,10 @@ class CardMaker:
         """Search results are often about something else, so Claude picks from their captions."""
         if not found:
             return []
-        lines = [f"{i}. {photo.title} | {photo.description}" for i, photo in enumerate(found)]
+        lines = [
+            f"{i}. {photo.title} | {photo.description} | {photo.width} px"
+            for i, photo in enumerate(found)
+        ]
         prompt = f"Post: {topic}\n\n<photos>\n" + "\n".join(lines) + "\n</photos>"
         try:
             order = read_json(await self.generator.generate(PHOTO_CHOICE_PROMPT, prompt)).get("order")
