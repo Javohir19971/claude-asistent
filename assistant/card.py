@@ -1,6 +1,7 @@
 """The picture of a channel post: a photo, the World.uz logo, a country tag and a title.
 
-The look follows the World.uz brand book (1080x1350, 84 px margins, flat Royal Blue).
+The look follows the channel's own pictures: the photo fills the card, a dark blue fade rises behind
+the title, the key word sits in a white pill, a red line underneath (1080x1350, 84 px margins).
 """
 from __future__ import annotations
 
@@ -31,7 +32,10 @@ WHITE = (255, 255, 255)
 
 SCALE = 2  # drawn and sent at twice the size: Telegram keeps up to 2560 px, so it stays sharp
 WIDTH, HEIGHT, MARGIN = 1080, 1350, 84
-PHOTO_HEIGHT = 900
+BOTTOM_SPACE = 115  # below the title: the red line and air
+LOGO_TOP = 72
+ACCENT_GROWTH = 1.2  # the word in the pill is larger than the rest of the title
+PILL_PAD_X, PILL_PAD_Y, PILL_RADIUS, PILL_GAP = 30, 14, 28, 10
 TRACKING = -0.02
 MIN_BRIGHTNESS = 70  # of 255; the brand book asks for bright daylight photos
 
@@ -84,15 +88,66 @@ def _wrap(title: str, font: ImageFont.FreeTypeFont, limit: float) -> Optional[Li
     return [line for line in lines if line]
 
 
-def _fit(title: str) -> Tuple[ImageFont.FreeTypeFont, int, List[str]]:
-    """Largest size at which the title takes two lines, or three smaller ones."""
+Line = Tuple[str, str]  # ("plain" or "pill", text)
+
+
+def _parts(card: Card) -> Tuple[str, str, str]:
+    """The title around its accent word, which goes into a white pill."""
+    if card.accent and card.accent in card.title:
+        before, _, after = card.title.partition(card.accent)
+        return before.strip(), card.accent, after.strip()
+    return card.title, "", ""
+
+
+def _fit(card: Card) -> Tuple[int, List[Line]]:
+    """Largest size at which the title takes at most four lines."""
     limit = (WIDTH - 2 * MARGIN) * SCALE
-    for size in range(88, 26, -4):
-        font = _font("ExtraBold", size)
-        lines = _wrap(title, font, limit)
-        if lines and (len(lines) <= 2 or (size <= 64 and len(lines) == 3)):
-            return font, size, lines
+    before, accent, after = _parts(card)
+    for size in range(76, 38, -2):
+        regular, strong = _font("Bold", size), _font("ExtraBold", size * ACCENT_GROWTH)
+        wrapped = [_wrap(before, regular, limit) if before else []]
+        if accent:
+            if _width(accent, strong, TRACKING) + 2 * PILL_PAD_X * SCALE > limit:
+                continue
+        wrapped.append(_wrap(after, regular, limit) if after else [])
+        if any(part is None for part in wrapped):
+            continue
+        lines = [("plain", line) for line in wrapped[0] or []]
+        lines += [("pill", accent)] if accent else []
+        lines += [("plain", line) for line in wrapped[1] or []]
+        if len(lines) <= 4:
+            return size, lines
     raise ValueError("the title is too long")
+
+
+def _block(size: int, lines: List[Line]) -> Tuple[List[Tuple[Line, float, float]], float]:
+    """Each line with its top and baseline, from 0, and the height of the block."""
+    regular, strong = _font("Bold", size), _font("ExtraBold", size * ACCENT_GROWTH)
+    placed, y = [], 0.0
+    for kind, text in lines:
+        if kind == "pill":
+            y += PILL_GAP * SCALE
+            _, top, _, bottom = strong.getbbox("Hgy", anchor="ls")
+            baseline = y + PILL_PAD_Y * SCALE - top
+            placed.append(((kind, text), y, baseline))
+            y = baseline + bottom + PILL_PAD_Y * SCALE + PILL_GAP * SCALE
+        else:
+            top = regular.getbbox("H", anchor="ls")[1]
+            placed.append(((kind, text), y, y - top))
+            y += size * SCALE * 1.24
+    return placed, y
+
+
+def _gradient(height: int, rows: List[float]) -> Image.Image:
+    """A vertical mask from opacities per row (0-255), stretched to the card's width."""
+    mask = Image.new("L", (1, len(rows)))
+    mask.putdata([round(max(0, min(255, value))) for value in rows])
+    return mask.resize((WIDTH * SCALE, height), Image.Resampling.BILINEAR)
+
+
+def _smooth(value: float) -> float:
+    value = max(0.0, min(1.0, value))
+    return value * value * (3 - 2 * value)
 
 
 def credit_of(photo: Photo) -> str:
@@ -103,65 +158,73 @@ def credit_of(photo: Photo) -> str:
 
 
 def render(card: Card, photo: Optional[bytes], credit: str = "") -> bytes:
-    """JPEG of the card. Without a photo the whole card is blue."""
-    image = Image.new("RGB", (WIDTH * SCALE, HEIGHT * SCALE), ROYAL_BLUE)
+    """JPEG of the card: the photo fills it, the title sits on a dark blue fade at the bottom."""
+    full = (WIDTH * SCALE, HEIGHT * SCALE)
+    size, lines = _fit(card)
+    placed, block_height = _block(size, lines)
+    block_bottom = (HEIGHT - BOTTOM_SPACE) * SCALE
+    block_top = block_bottom - block_height
+
     if photo:
-        size = (WIDTH * SCALE, PHOTO_HEIGHT * SCALE)
         with Image.open(io.BytesIO(photo)) as source:
             source = ImageOps.exif_transpose(source).convert("RGB")
             # How much the cropped photo is enlarged; small photos look soft without sharpening.
-            enlarged = max(size[0] / source.width, size[1] / source.height)
-            picture = ImageOps.fit(source, size, Image.Resampling.LANCZOS)
+            enlarged = max(full[0] / source.width, full[1] / source.height)
+            image = ImageOps.fit(source, full, Image.Resampling.LANCZOS)
         if enlarged > 1.2:
-            picture = picture.filter(ImageFilter.UnsharpMask(radius=2 * SCALE, percent=70, threshold=2))
-        if ImageStat.Stat(picture.convert("L")).mean[0] < MIN_BRIGHTNESS:
+            image = image.filter(ImageFilter.UnsharpMask(radius=2 * SCALE, percent=70, threshold=2))
+        if ImageStat.Stat(image.convert("L")).mean[0] < MIN_BRIGHTNESS:
             raise PhotoError("too dark")
-        # Darker at the top, so that the white logo can be read on a bright sky.
-        shade = Image.new("L", (1, PHOTO_HEIGHT))
-        shade.putdata([round(max(0, 1 - y / 330) * 175 + 25) for y in range(PHOTO_HEIGHT)])
-        picture.paste(MIDNIGHT_BLUE, (0, 0, *picture.size), shade.resize(picture.size))
-        image.paste(picture, (0, 0))
-        if credit:
-            small = _font("Bold", 15)
-            right, bottom = (WIDTH - 24) * SCALE, (PHOTO_HEIGHT - 18) * SCALE
-            draw = ImageDraw.Draw(image)
-            draw.text((right + SCALE, bottom + SCALE), credit, font=small, fill=(0, 0, 0), anchor="rs")
-            draw.text((right, bottom), credit, font=small, fill=(235, 235, 235), anchor="rs")
+        # A slight blue tone, as in the channel's own pictures.
+        image = Image.blend(image, Image.new("RGB", full, ROYAL_BLUE), 0.10)
+    else:
+        image = Image.new("RGB", full, ROYAL_BLUE)
+
+    # Dark blue rising from the bottom behind the title, and a little at the top for the logo.
+    rows = HEIGHT * SCALE
+    fade_start, fade_full = block_top - 320 * SCALE, block_top + 90 * SCALE
+    shade = [
+        max(
+            235 * _smooth((y - fade_start) / (fade_full - fade_start)) + 15 * (y / rows),
+            120 * (1 - _smooth(y / (260 * SCALE))),
+        )
+        for y in range(0, rows, SCALE)
+    ]
+    image.paste(MIDNIGHT_BLUE, (0, 0, *full), _gradient(rows, shade))
 
     with Image.open(ASSETS / "logo-white.png") as file:
         logo = file.convert("RGBA")
-    image.paste(logo, (MARGIN * SCALE, MARGIN * SCALE), logo)  # 60 px high
+    image.paste(logo, (full[0] - MARGIN * SCALE - logo.width, LOGO_TOP * SCALE), logo)
 
     draw = ImageDraw.Draw(image)
     left = MARGIN * SCALE
-    if card.tag:
-        font = _font("Bold", 25)
-        top = (PHOTO_HEIGHT + 72) * SCALE
-        middle = top + 27 * SCALE
-        right = left + _width(card.tag, font) + 72 * SCALE
-        draw.rounded_rectangle((left, top, right, top + 54 * SCALE), 27 * SCALE, fill=WHITE)
-        dot = 5 * SCALE
-        center = left + 27 * SCALE
-        draw.ellipse((center - dot, middle - dot, center + dot, middle + dot), fill=PIN_RED)
-        _text(draw, left + 46 * SCALE, middle + 9 * SCALE, card.tag, font, ROYAL_BLUE)
+    regular, strong = _font("Bold", size), _font("ExtraBold", size * ACCENT_GROWTH)
+    last_width = 0.0
+    for (kind, text), top, baseline in placed:
+        top, baseline = block_top + top, block_top + baseline
+        if kind == "pill":
+            width = _width(text, strong, TRACKING) + 2 * PILL_PAD_X * SCALE
+            _, _, _, bottom = strong.getbbox("Hgy", anchor="ls")
+            box = (left, top, left + width, baseline + bottom + PILL_PAD_Y * SCALE)
+            draw.rounded_rectangle(box, PILL_RADIUS * SCALE, fill=WHITE)
+            _text(draw, left + PILL_PAD_X * SCALE, baseline, text, strong, MIDNIGHT_BLUE, TRACKING)
+            last_width = width
+        else:
+            _text(draw, left, baseline, text, regular, WHITE, TRACKING)
+            last_width = _width(text, regular, TRACKING)
 
-    font, size, lines = _fit(card.title)
-    baseline = PHOTO_HEIGHT + 240 - (92 - size) // 2
-    if len(lines) == 3:
-        baseline -= 14
-    underline = card.accent
-    for line in lines:
-        if underline and underline in line:
-            start = left + _width(line[: line.index(underline)], font, TRACKING)
-            end = start + _width(underline, font, TRACKING)
-            top = (baseline + 13) * SCALE
-            draw.rounded_rectangle((start, top, end, top + 7 * SCALE), 3 * SCALE, fill=PIN_RED)
-            underline = ""
-        _text(draw, left, baseline * SCALE, line, font, WHITE, TRACKING)
-        baseline += round(size * 1.1)
+    # The red line under the title, as in the brand book.
+    line_top = block_bottom + 26 * SCALE
+    line_end = left + max(180 * SCALE, 0.8 * last_width)
+    draw.rounded_rectangle((left, line_top, line_end, line_top + 9 * SCALE), 5 * SCALE, fill=PIN_RED)
+
+    if credit:
+        small = _font("Bold", 13)
+        position = (full[0] - 24 * SCALE, full[1] - 22 * SCALE)
+        draw.text(position, credit, font=small, fill=(205, 212, 235), anchor="rs")
 
     output = io.BytesIO()
-    # 4:4:4, so that the red underline and the text edges stay crisp.
+    # 4:4:4, so that the red line and the text edges stay crisp.
     image.save(output, "JPEG", quality=92, subsampling=0, optimize=True)
     return output.getvalue()
 
@@ -200,7 +263,7 @@ class CardMaker:
             )
             if not card.title:
                 raise ValueError("no title")
-            _fit(card.title)  # fails now rather than after the search
+            _fit(card)  # fails now rather than after the search
         except (ClaudeError, ValueError) as error:
             log.error("No card for this post: %s", error)
             return None

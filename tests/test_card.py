@@ -106,15 +106,20 @@ def test_render_size(data):
     card = Card("Daejin Universityda o‘qishni boshlang", "o‘qishni", "Janubiy Koreya")
     with Image.open(io.BytesIO(render(card, data))) as image:
         assert (image.format, image.size) == ("JPEG", (2160, 2700))
-        assert image.getpixel((2000, 2600))[2] > 180  # blue below
-        assert (image.getpixel((1080, 1400))[1] > 90) == bool(data)  # the green photo above
+        red, green, blue = image.getpixel((2000, 2650))
+        assert blue > 90 and blue > red + 40 and blue > green  # dark blue at the bottom
+        assert (image.getpixel((1080, 900))[1] > 90) == bool(data)  # the green photo above
 
 
 def test_titles_fit_or_are_refused():
-    assert len(_fit("Vengriyada o‘qing")[2]) == 1
-    assert len(_fit("University of Europe for Applied Sciences bilan tanishing")[2]) <= 3
+    assert _fit(Card("Vengriyada o‘qing", "Vengriyada", ""))[1] == [
+        ("pill", "Vengriyada"), ("plain", "o‘qing")
+    ]
+    long = Card("University of Europe for Applied Sciences bilan tanishing", "University", "")
+    assert len(_fit(long)[1]) <= 4
+    assert _fit(Card("Koreyada o‘qing", "Yaponiya", ""))[1] == [("plain", "Koreyada o‘qing")]
     with pytest.raises(ValueError):
-        _fit("so‘z " * 60)
+        _fit(Card("so‘z " * 60, "", ""))
 
 
 # --- search -----------------------------------------------------------------

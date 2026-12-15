@@ -125,7 +125,8 @@ employee's request for the post. Answer with one JSON object and nothing else:
 or the country if the request does, for example "Daejin Universityda o'qishni boshlang". No \
 numbers, prices, scholarships, promises such as "bepul" (free), dates, phone numbers, emoji or \
 exclamation marks.
-- accent: the one word of the title to underline, exactly as it is written there.
+- accent: the key word of the title, usually the country or university, exactly as it is written \
+there. It is shown large in a white box, so one or two short words.
 - tag: the country in Uzbek, for example "Janubiy Koreya". Empty if the request names no country.
 - queries: 2-4 short English searches for a stock photo archive, from specific to general: the \
 university with its city or country, the university's name alone, a well-known view of its city, \
