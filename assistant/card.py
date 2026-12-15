@@ -20,6 +20,7 @@ from .claude_cli import ClaudeError
 from .photos import Photo, PhotoError, PhotoSearch
 from .prompts import CARD_PLAN_PROMPT, PHOTO_CHOICE_PROMPT
 from .service import Generator
+from .university import UniversityLookup
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +47,8 @@ class Card:
     accent: str
     tag: str
     photos: Tuple[Photo, ...] = ()
+    university: str = ""  # official English name, if the post is about one university
+    queries: Tuple[str, ...] = ()
 
 
 # --- drawing -----------------------------------------------------------------
@@ -152,7 +155,7 @@ def _smooth(value: float) -> float:
 
 def credit_of(photo: Photo) -> str:
     """CC BY requires the author's name; it is written small on the picture itself."""
-    if not photo.license.startswith("CC BY"):
+    if not photo.license.startswith("CC BY"):  # CC BY and CC BY-SA
         return ""
     return f"Foto: {(photo.author or 'Openverse')[:30]}, {photo.license[:20]}"
 
@@ -248,18 +251,33 @@ def _typography(text: Any) -> str:
 
 
 class CardMaker:
-    def __init__(self, generator: Generator, photos: Optional[PhotoSearch] = None) -> None:
+    def __init__(
+        self,
+        generator: Generator,
+        photos: Optional[PhotoSearch] = None,
+        university: Optional[UniversityLookup] = None,
+    ) -> None:
         self.generator = generator
         self.photos = photos or PhotoSearch()
+        self.university = university or UniversityLookup()
 
     async def plan(self, topic: str) -> Optional[Card]:
         """The text of the card and its photos, best first. None if Claude gave nothing usable."""
+        card = await self.plan_text(topic)
+        return await self.add_photos(topic, card) if card else None
+
+    async def plan_text(self, topic: str) -> Optional[Card]:
+        """The title and what to search for, without photos yet."""
         try:
             data = read_json(await self.generator.generate(CARD_PLAN_PROMPT, topic))
+            raw = data.get("queries")
+            queries = [" ".join(str(q).split())[:80] for q in raw] if isinstance(raw, list) else []
             card = Card(
                 title=_typography(data.get("title")),
                 accent=_typography(data.get("accent")),
                 tag=_typography(data.get("tag"))[:32],
+                university=" ".join(str(data.get("university") or "").split())[:120],
+                queries=tuple(query for query in queries if query)[:4],
             )
             if not card.title:
                 raise ValueError("no title")
@@ -267,10 +285,18 @@ class CardMaker:
         except (ClaudeError, ValueError) as error:
             log.error("No card for this post: %s", error)
             return None
-        raw = data.get("queries")
-        queries = [" ".join(str(q).split())[:80] for q in raw] if isinstance(raw, list) else []
-        found = await self.photos.find([query for query in queries if query][:4])
-        return replace(card, photos=tuple(await self._choose(topic, found)))
+        return card
+
+    async def add_photos(self, topic: str, card: Card) -> Card:
+        """The university's own photos first, then the archive's that Claude chose."""
+        own, found = await asyncio.gather(
+            self.university.photos(card.university), self.photos.find(list(card.queries))
+        )
+        chosen = await self._choose(topic, found)
+        unique: Dict[str, Photo] = {}
+        for photo in [*own, *chosen]:
+            unique.setdefault(photo.page_url, photo)
+        return replace(card, photos=tuple(unique.values()))
 
     async def _choose(self, topic: str, found: Sequence[Photo]) -> List[Photo]:
         """Search results are often about something else, so Claude picks from their captions."""

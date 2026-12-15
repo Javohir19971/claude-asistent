@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import io
 import logging
 import re
 import time
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import aiohttp
+from PIL import Image
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +36,8 @@ REST_SECONDS = 10 * 60
 # CC BY-SA is left out on purpose: the finished card would have to be published under the same
 # licence. NC (no commercial use) and ND (no changes) do not fit at all.
 LICENSES = {"cc0": "CC0", "pdm": "Public domain", "by": "CC BY"}
+
+OFFICIAL = "Rasmiy sayt"  # the licence field of a photo from a university's own website
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 COMMONS_FILES = "https://upload.wikimedia.org/"
@@ -138,6 +142,8 @@ class PhotoSearch:
         return data if isinstance(data, dict) else None
 
     async def download(self, photo: Photo) -> bytes:
+        if photo.license == OFFICIAL:
+            return await self._download_official(photo.image_url)
         if photo.commons_file and self._commons_resting_until <= time.monotonic():
             try:
                 return await self._download_from_commons(photo.commons_file, _copy_width(photo))
@@ -174,6 +180,27 @@ class PhotoSearch:
                     return await _read_limited(response)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError) as error:
             raise PhotoError(str(error) or type(error).__name__) from error
+
+    @staticmethod
+    async def _download_official(url: str) -> bytes:
+        """The share picture of a university's site. Logos and small banners are refused."""
+        timeout = aiohttp.ClientTimeout(total=40)
+        try:
+            async with aiohttp.ClientSession(headers=HEADERS, timeout=timeout) as session:
+                async with session.get(url) as response:
+                    if response.status != 200:
+                        raise PhotoError(f"HTTP {response.status}")
+                    data = await _read_limited(response)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+            raise PhotoError(str(error) or type(error).__name__) from error
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                kind, (width, height) = image.format, image.size
+        except (OSError, Image.DecompressionBombError) as error:
+            raise PhotoError("not a picture") from error
+        if kind not in ("JPEG", "WEBP") or width < MIN_WIDTH or height < MIN_HEIGHT:
+            raise PhotoError(f"{kind} {width}x{height} is not a photo for a card")
+        return data
 
     async def _download_from_openverse(self, photo: Photo) -> bytes:
         if not photo.image_url.startswith(API):

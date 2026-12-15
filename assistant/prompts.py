@@ -63,7 +63,7 @@ Do not nest quotations.
 exams stay as they are (IELTS, Computer Science).
 7. You cannot look anything up. Never invent or guess deadlines, prices, scholarship amounts, \
 rankings, statistics or admission requirements, and never correct them silently. Use such details \
-only if they are in the request, exactly as given; otherwise write in general terms. A line that \
+only if they are in the request or in its <website> block, exactly as given; otherwise write in general terms. A line that \
 starts with "Tekshiring" is a note to the employee: leave that detail out.
 8. Never promise or guarantee admission, a scholarship or a visa. No pressure and no rows of \
 exclamation marks.
@@ -119,7 +119,7 @@ CARD_PLAN_PROMPT = """\
 You prepare the picture for a Telegram post of World.uz, a company in Uzbekistan that helps \
 students apply to universities abroad. The picture is a photo with a short title. You get the \
 employee's request for the post. Answer with one JSON object and nothing else:
-{"title": "...", "accent": "...", "tag": "...", "queries": ["...", "..."]}
+{"title": "...", "accent": "...", "tag": "...", "university": "...", "queries": ["...", "..."]}
 
 - title: Uzbek, Latin script, 2-5 words, at most 40 characters, sentence case. Name the university \
 or the country if the request does, for example "Daejin Universityda o'qishni boshlang". No \
@@ -128,6 +128,8 @@ exclamation marks.
 - accent: the key word of the title, usually the country or university, exactly as it is written \
 there. It is shown large in a white box, so one or two short words.
 - tag: the country in Uzbek, for example "Janubiy Koreya". Empty if the request names no country.
+- university: the official English name of the one university the post is about, such as \
+"University of Debrecen". Empty if the post is about several universities or none.
 - queries: 2-4 short English searches for a stock photo archive, from specific to general: the \
 university with its city or country, the university's name alone, a well-known view of its city, \
 then a famous landmark of the country. If the request is not about a place, search for a fitting \

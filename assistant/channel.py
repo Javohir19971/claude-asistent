@@ -217,13 +217,25 @@ class ChannelPoster:
     async def _make_post(
         self, bot: Bot, chat_id: int, source_id: int, topic: str, own_photo: Optional[str]
     ) -> Optional[Message]:
-        if own_photo or not self.cards:
+        if not self.cards:
             body = await self._write(bot, chat_id, topic, bool(own_photo))
             return await self._show(bot, chat_id, source_id, body, own_photo) if body else None
 
-        body, card = await asyncio.gather(
-            self._write(bot, chat_id, topic, True), self.cards.plan(topic)
-        )
+        cards = self.cards
+        card = await cards.plan_text(topic)
+
+        async def write() -> Optional[Body]:
+            background = await cards.university.background(card.university) if card else ""
+            return await self._write(bot, chat_id, topic, True, background=background)
+
+        if own_photo:
+            body = await write()
+            return await self._show(bot, chat_id, source_id, body, own_photo) if body else None
+
+        async def photos() -> Optional[Card]:
+            return await cards.add_photos(topic, card) if card else None
+
+        body, card = await asyncio.gather(write(), photos())
         if not body:
             return None
         if not card:
@@ -311,7 +323,13 @@ class ChannelPoster:
             if query.data == REWRITE:
                 await self._acknowledge(query, "Qayta yozyapman…")
                 photo, following = _photo_of(draft), _next_photo(draft)
-                new_body = await self._write(bot, chat_id, topic, bool(photo), body[0])
+                plan = self._plans.get(source_id)
+                background = ""
+                if plan and self.cards:
+                    background = await self.cards.university.background(plan.university)
+                new_body = await self._write(
+                    bot, chat_id, topic, bool(photo), body[0], background=background
+                )
                 new_draft = None
                 if new_body:
                     new_draft = await self._show(
@@ -330,12 +348,25 @@ class ChannelPoster:
             await self._remove_buttons(draft)
 
     async def _write(
-        self, bot: Bot, chat_id: int, topic: str, with_photo: bool, previous: str = ""
+        self,
+        bot: Bot,
+        chat_id: int,
+        topic: str,
+        with_photo: bool,
+        previous: str = "",
+        background: str = "",
     ) -> Optional[Body]:
         """The text without contacts. None: it failed and the owner was told."""
         limit = (MAX_CAPTION_UNITS if with_photo else MAX_POST_UNITS) - _units(FOOTER_TEXT)
         system_prompt = build_post_system_prompt(with_photo=with_photo)
         prompt = f"Write a channel post. The owner's request:\n{topic}"
+        if background:
+            prompt += (
+                "\n\n<website>\n" + background.replace("</", "< /") + "\n</website>\n"
+                "This is the company's own page from world.uz. If it is about the same university "
+                "as the request, you may use its facts, for example for a short description; if it "
+                "is about another one, ignore it. Where it differs from the request, the request wins."
+            )
         if previous:
             prompt += (
                 "\n\nThe owner rejected this version. Write a clearly different one:\n" + previous

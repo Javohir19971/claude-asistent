@@ -48,6 +48,11 @@ messages are ignored.
    `https://world.uz` as the contact, as Commons asks). Cards are sent at 2160x2700. Claude chooses from the photo captions and
    cannot see the photos, so check that the photo shows the right place. CC BY photos get a small credit
    on the picture itself; CC BY-SA photos are not used.
+   When the post is about one university, Wikidata gives its photo on Wikimedia Commons (also
+   CC BY-SA, credited on the card) and its official website, whose share picture is offered next,
+   as the owner allowed; then come the archive photos. The company's page about the university on
+   world.uz is passed to Claude as background, and Claude ignores it if it is about another one.
+   Only Wikimedia's requests name `https://world.uz`; universities' sites and world.uz do not.
 5. The bot replies with the exact post and its buttons: publish, other photo, rewrite, cancel.
 
 "Navbatga" approves a post in advance: the bot publishes one post from the queue at each time in
