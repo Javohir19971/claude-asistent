@@ -246,13 +246,26 @@ async def test_footer_links_survive_publishing(make_harness):
         raw[e.offset * 2 : (e.offset + e.length) * 2].decode("utf-16-le"): e.url
         for e in draft.entities
     }
-    assert list(links) == ["World.uz", "Telegram", "Instagram", "YouTube"]
+    assert list(links) == ["World.uz", "Telegram", "Instagram", "Youtube"]
     assert links["Telegram"] == "https://t.me/worlduz"
 
     entities = [e.model_dump(exclude_none=True) for e in draft.entities]
     await press(h, PUBLISH, text=draft.text, entities=entities)
     post = next(m for m in h.session.sent if m.chat_id == CHANNEL)
     assert (post.text, [e.url for e in post.entities]) == (draft.text, list(links.values()))
+
+
+async def test_bold_and_quotes_reach_the_channel(make_harness):
+    h = make_harness("<b>🎓 Post</b>\n<blockquote><b>Narxi:</b> $1500</blockquote>", CHANNEL_ID=CHANNEL)
+    await h.direct_message("/post mavzu")
+    draft = h.session.sent[-1]
+    assert draft.text == "🎓 Post\nNarxi: $1500" + FOOTER_TEXT
+    assert [e.type for e in draft.entities][:3] == ["bold", "blockquote", "bold"]
+
+    entities = [e.model_dump(exclude_none=True) for e in draft.entities]
+    await press(h, PUBLISH, text=draft.text, entities=entities)
+    post = next(m for m in h.session.sent if m.chat_id == CHANNEL)
+    assert [e.type for e in post.entities] == [e.type for e in draft.entities]
 
 
 async def test_the_command_is_optional(make_harness):

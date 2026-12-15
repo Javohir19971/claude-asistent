@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from aiogram import Bot
@@ -27,7 +26,7 @@ from aiogram.types import (
 
 from .card import Card, CardMaker
 from .claude_cli import ClaudeError
-from .photos import Photo
+from .markup import parse as parse_markup
 from .prompts import build_post_system_prompt
 from .schedule import PostQueue, QueuedPost, describe_slot, find_deadline
 from .service import Generator
@@ -52,18 +51,18 @@ POSTS_AT_ONCE = 2  # the others wait; each one takes several Claude calls
 
 # Added by code, never by Claude, so that contacts are always right. (text, link or None)
 FOOTER = (
-    ("📞 78-888-00-30 | @worlduz_callcenter\n\n", None),
+    ("📌 Saqlab qo‘ying va obuna bo‘ling!\n\n📞 788880030 | @worlduz_callcenter\n\n🌐 ", None),
     ("World.uz", "https://world.uz/"),
-    (" | ", None),
+    (" | ✈️ ", None),
     ("Telegram", "https://t.me/worlduz"),
-    (" | ", None),
+    (" | 📸 ", None),
     ("Instagram", "https://www.instagram.com/worlduz7"),
-    (" | ", None),
-    ("YouTube", "https://www.youtube.com/channel/UCn908GdECVV31eePB9CfB2g"),
+    (" | ▶️ ", None),
+    ("Youtube", "https://www.youtube.com/channel/UCn908GdECVV31eePB9CfB2g"),
 )
 FOOTER_TEXT = "\n\n" + "".join(text for text, _ in FOOTER)
-CREDIT_PREFIX = "\n📷 Foto: "
-MAX_CREDIT_UNITS = 60
+
+Body = Tuple[str, List[MessageEntity]]  # the text above the footer, with bold and quotations
 
 USAGE_TEXT = (
     "Mavzu va aniq ma'lumotlarni ham yozing. Masalan:\n"
@@ -96,27 +95,9 @@ def _photo_of(message: Message) -> Optional[str]:
     return message.photo[-1].file_id if message.photo else None
 
 
-@dataclass(frozen=True)
-class Credit:
-    """Who made the photo. CC BY requires it, so rewriting keeps it."""
-
-    label: str
-    url: str
-
-
-def _credit_for(photo: Photo) -> Optional[Credit]:
-    if not photo.license.startswith("CC BY"):
-        return None
-    author = (photo.author or "Openverse")[:30]
-    return Credit(f"{author}, {photo.license[:20]}", photo.page_url)
-
-
-def _compose(body: str, credit: Optional[Credit]) -> Tuple[str, List[MessageEntity]]:
-    parts = list(FOOTER)
-    if credit:
-        parts += [(CREDIT_PREFIX, None), (credit.label, credit.url)]
-    text, entities = body + "\n\n", []
-    for part, url in parts:
+def _compose(body: Body) -> Tuple[str, List[MessageEntity]]:
+    text, entities = body[0] + "\n\n", list(body[1])
+    for part, url in FOOTER:
         if url:
             entities.append(
                 MessageEntity(type="text_link", offset=_units(text), length=_units(part), url=url)
@@ -125,14 +106,13 @@ def _compose(body: str, credit: Optional[Credit]) -> Tuple[str, List[MessageEnti
     return text, entities
 
 
-def _split(text: str, entities: Optional[List[MessageEntity]]) -> Tuple[str, Optional[Credit]]:
+def _split(text: str, entities: Optional[List[MessageEntity]]) -> Body:
     """The opposite of _compose, for a draft that Telegram sent back."""
-    body, footer, rest = text.rpartition(FOOTER_TEXT)
+    body, footer, _ = text.rpartition(FOOTER_TEXT)
     if not footer:
-        return text, None
-    if rest.startswith(CREDIT_PREFIX) and entities and entities[-1].url:
-        return body, Credit(rest[len(CREDIT_PREFIX) :], entities[-1].url)
-    return body, None
+        body = text
+    end = _units(body)
+    return body, [e for e in entities or [] if e.offset + e.length <= end and e.type != "text_link"]
 
 
 async def _send_post(
@@ -327,15 +307,15 @@ class ChannelPoster:
                 await query.answer("Mavzu topilmadi. /post bilan qaytadan so'rang.")
                 return
             chat_id, source_id = draft.chat.id, source.message_id
-            body, credit = _split(text, draft.entities or draft.caption_entities)
+            body = _split(text, draft.entities or draft.caption_entities)
             if query.data == REWRITE:
                 await self._acknowledge(query, "Qayta yozyapman…")
                 photo, following = _photo_of(draft), _next_photo(draft)
-                new_body = await self._write(bot, chat_id, topic, bool(photo), body)
+                new_body = await self._write(bot, chat_id, topic, bool(photo), body[0])
                 new_draft = None
                 if new_body:
                     new_draft = await self._show(
-                        bot, chat_id, source_id, new_body, photo, credit, following
+                        bot, chat_id, source_id, new_body, photo, following
                     )
             else:
                 await self._acknowledge(query, "Rasmni almashtiryapman…")
@@ -351,11 +331,9 @@ class ChannelPoster:
 
     async def _write(
         self, bot: Bot, chat_id: int, topic: str, with_photo: bool, previous: str = ""
-    ) -> Optional[str]:
+    ) -> Optional[Body]:
         """The text without contacts. None: it failed and the owner was told."""
         limit = (MAX_CAPTION_UNITS if with_photo else MAX_POST_UNITS) - _units(FOOTER_TEXT)
-        if with_photo:
-            limit -= _units(CREDIT_PREFIX) + MAX_CREDIT_UNITS
         system_prompt = build_post_system_prompt(with_photo=with_photo)
         prompt = f"Write a channel post. The owner's request:\n{topic}"
         if previous:
@@ -363,15 +341,16 @@ class ChannelPoster:
                 "\n\nThe owner rejected this version. Write a clearly different one:\n" + previous
             )
         try:
-            body = (await self.generator.generate(system_prompt, prompt)).strip()
-            if _units(body) > limit:
-                prompt += f"\n\nThis version is too long. Shorten it by half:\n{body}"
-                body = (await self.generator.generate(system_prompt, prompt)).strip()
+            markup = await self.generator.generate(system_prompt, prompt)
+            body = parse_markup(markup)
+            if _units(body[0]) > limit:
+                prompt += f"\n\nThis version is too long. Shorten it by half:\n{markup.strip()}"
+                body = parse_markup(await self.generator.generate(system_prompt, prompt))
         except ClaudeError as error:
             log.error("Claude could not write a post: %s", error)
             await bot.send_message(chat_id, f"Post yozib bo'lmadi: {error}")
             return None
-        if not body or _units(body) > limit:
+        if not body[0] or _units(body[0]) > limit:
             await bot.send_message(
                 chat_id, "Post bo'sh yoki juda uzun chiqdi. Qisqaroq so'rab ko'ring."
             )
@@ -383,9 +362,8 @@ class ChannelPoster:
         bot: Bot,
         chat_id: int,
         source_id: int,
-        body: str,
+        body: Body,
         photo: Union[str, BufferedInputFile, None],
-        credit: Optional[Credit] = None,
         next_photo: Optional[int] = None,
         note: str = "",
     ) -> Message:
@@ -396,7 +374,7 @@ class ChannelPoster:
             "Pastdagi «Ha, joylash» tugmasini bosmaguningizcha post chiqmaydi." + note,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
-        text, entities = _compose(body, credit)
+        text, entities = _compose(body)
         draft = await _send_post(
             bot,
             chat_id,
@@ -414,7 +392,7 @@ class ChannelPoster:
         return draft
 
     async def _show_card(
-        self, bot: Bot, chat_id: int, source_id: int, body: str, card: Card, start: int
+        self, bot: Bot, chat_id: int, source_id: int, body: Body, card: Card, start: int
     ) -> Message:
         assert self.cards is not None
         picture, photo, following = await self.cards.picture(card, start)
@@ -431,13 +409,12 @@ class ChannelPoster:
             source_id,
             body,
             BufferedInputFile(picture, "post.jpg"),
-            _credit_for(photo) if photo else None,
             following if following < len(card.photos) else None,
             note,
         )
 
     async def _change_photo(
-        self, bot: Bot, draft: Message, source_id: int, topic: str, body: str
+        self, bot: Bot, draft: Message, source_id: int, topic: str, body: Body
     ) -> Optional[Message]:
         start = _next_photo(draft)
         card = self._plans.get(source_id)

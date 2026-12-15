@@ -8,8 +8,8 @@ from aiogram import Dispatcher
 from aiogram.methods import SendPhoto
 from PIL import Image
 
-from assistant.card import Card, CardMaker, _fit, render
-from assistant.channel import CREDIT_PREFIX, FOOTER_TEXT, OTHER_PHOTO, PUBLISH, REWRITE
+from assistant.card import Card, CardMaker, _fit, credit_of, render
+from assistant.channel import FOOTER_TEXT, OTHER_PHOTO, PUBLISH, REWRITE
 from assistant.claude_cli import ClaudeError
 from assistant.handlers import build_router
 from assistant.photos import API, Photo, PhotoError, PhotoSearch, parse
@@ -216,7 +216,7 @@ async def test_no_photo_rather_than_a_wrong_one(answer):
 # --- in the bot -------------------------------------------------------------
 
 
-async def test_text_request_becomes_a_card_with_credit(make_harness):
+async def test_text_request_becomes_a_card(make_harness):
     h = make_harness("Matn", CHANNEL_ID=CHANNEL)
     photos = FakePhotos(photo("gate", "CC BY 4.0"), photo("city"))
     with_cards(h, photos, PLAN, '{"order": [0, 1]}')
@@ -224,15 +224,14 @@ async def test_text_request_becomes_a_card_with_credit(make_harness):
 
     [draft] = drafts(h)
     assert draft.chat_id == OWNER
-    credit = CREDIT_PREFIX + "Ali Photo, CC BY 4.0"
-    assert draft.caption == "Matn" + FOOTER_TEXT + credit
-    assert draft.caption_entities[-1].url == "https://x.test/gate"
+    assert draft.caption == "Matn" + FOOTER_TEXT  # the credit is on the picture
+    assert "Foto:" not in draft.caption
     assert OTHER_PHOTO + "1" in buttons(draft)
     assert "https://x.test/gate" in h.session.sent[-1].text
 
     await press(h, draft, OTHER_PHOTO + "1", message_id=51)
     second = drafts(h)[-1]
-    assert second.caption == "Matn" + FOOTER_TEXT  # CC0 needs no credit
+    assert second.caption == "Matn" + FOOTER_TEXT
     assert not any(data.startswith(OTHER_PHOTO) for data in buttons(second))
 
     await press(h, draft, PUBLISH, message_id=52)
@@ -240,7 +239,7 @@ async def test_text_request_becomes_a_card_with_credit(make_harness):
     assert (post.chat_id, post.photo, post.caption) == (CHANNEL, "tg-photo", draft.caption)
 
 
-async def test_rewrite_keeps_picture_credit_and_photo_button(make_harness):
+async def test_rewrite_keeps_the_picture_and_photo_button(make_harness):
     h = make_harness("Birinchi", "Ikkinchi", CHANNEL_ID=CHANNEL)
     photos = FakePhotos(photo("gate", "CC BY 4.0"), photo("city"))
     with_cards(h, photos, PLAN, '{"order": [0, 1]}')
@@ -357,3 +356,11 @@ def test_commons_copy_covers_the_card(size, width):
 
     photo = Photo("a", "b", "CC0", "p", "i", width=size[0], height=size[1])
     assert _copy_width(photo) == width
+
+
+def test_credit_is_only_for_cc_by():
+    assert credit_of(photo("a", "CC BY 4.0")) == "Foto: Ali Photo, CC BY 4.0"
+    assert credit_of(photo("a", "CC0")) == ""
+    card = Card("Vengriya", "", "")
+    with Image.open(io.BytesIO(render(card, jpeg(), "Foto: Ali Photo, CC BY 4.0"))) as image:
+        assert image.size == (2160, 2700)

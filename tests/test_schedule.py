@@ -99,7 +99,7 @@ def with_queue(h, path, **kwargs):
 
 
 async def press(h, data, text, message_id=70, photo=False):
-    body, entities = _compose(text, None)
+    body, entities = _compose((text, []))
     content = {"text": body, "entities": [e.model_dump(exclude_none=True) for e in entities]}
     if photo:
         size = {"file_id": "tg-photo", "file_unique_id": "1", "width": 10, "height": 10}
@@ -144,7 +144,7 @@ async def test_queue_and_publish(make_harness, tmp_path):
     await poster(h, queue).publish_queued(h.bot, OWNER, queue.due())
     [post] = [r for r in h.session.requests if isinstance(r, SendPhoto)]
     assert (post.chat_id, post.photo, post.caption) == (CHANNEL, "tg-photo", "Matn" + FOOTER_TEXT)
-    assert post.caption_entities == _compose("Matn", None)[1]
+    assert post.caption_entities == _compose(("Matn", []))[1]
     assert "chiqdi" in h.session.sent[-1].text
 
 

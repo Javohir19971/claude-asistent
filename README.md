@@ -46,8 +46,8 @@ messages are ignored.
    country tag and title. The photos come from Openverse, which needs no key; large photos are searched first, and
    Wikimedia Commons photos are fetched from Commons in high resolution (its requests name
    `https://world.uz` as the contact, as Commons asks). Cards are sent at 2160x2700. Claude chooses from the photo captions and
-   cannot see the photos, so check that the photo shows the right place. CC BY photos get a credit
-   line under the post; CC BY-SA photos are not used.
+   cannot see the photos, so check that the photo shows the right place. CC BY photos get a small credit
+   on the picture itself; CC BY-SA photos are not used.
 5. The bot replies with the exact post and its buttons: publish, other photo, rewrite, cancel.
 
 "Navbatga" approves a post in advance: the bot publishes one post from the queue at each time in
@@ -68,7 +68,9 @@ passport numbers are removed before the text goes to Claude, which is also told 
 everything about particular people; still check each draft. Collected messages are kept in memory
 only, so a restart or deployment clears them.
 
-The style rules are in `assistant/prompts.py`. The contact lines under every post are `FOOTER` in
+Posts have a bold first line and bold block labels; the price and the advantages are
+quotations. Claude marks them with `<b>` and `<blockquote>`, which `assistant/markup.py` turns into
+Telegram entities. The style rules are in `assistant/prompts.py`. The contact lines under every post are `FOOTER` in
 `assistant/channel.py`; code adds them, not Claude.
 
 A post goes out only when the owner presses the publish button. `AUTO_SEND` and `/pause` do not

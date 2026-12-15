@@ -95,7 +95,14 @@ def _fit(title: str) -> Tuple[ImageFont.FreeTypeFont, int, List[str]]:
     raise ValueError("the title is too long")
 
 
-def render(card: Card, photo: Optional[bytes]) -> bytes:
+def credit_of(photo: Photo) -> str:
+    """CC BY requires the author's name; it is written small on the picture itself."""
+    if not photo.license.startswith("CC BY"):
+        return ""
+    return f"Foto: {(photo.author or 'Openverse')[:30]}, {photo.license[:20]}"
+
+
+def render(card: Card, photo: Optional[bytes], credit: str = "") -> bytes:
     """JPEG of the card. Without a photo the whole card is blue."""
     image = Image.new("RGB", (WIDTH * SCALE, HEIGHT * SCALE), ROYAL_BLUE)
     if photo:
@@ -114,6 +121,12 @@ def render(card: Card, photo: Optional[bytes]) -> bytes:
         shade.putdata([round(max(0, 1 - y / 330) * 175 + 25) for y in range(PHOTO_HEIGHT)])
         picture.paste(MIDNIGHT_BLUE, (0, 0, *picture.size), shade.resize(picture.size))
         image.paste(picture, (0, 0))
+        if credit:
+            small = _font("Bold", 15)
+            right, bottom = (WIDTH - 24) * SCALE, (PHOTO_HEIGHT - 18) * SCALE
+            draw = ImageDraw.Draw(image)
+            draw.text((right + SCALE, bottom + SCALE), credit, font=small, fill=(0, 0, 0), anchor="rs")
+            draw.text((right, bottom), credit, font=small, fill=(235, 235, 235), anchor="rs")
 
     with Image.open(ASSETS / "logo-white.png") as file:
         logo = file.convert("RGBA")
@@ -221,7 +234,8 @@ class CardMaker:
             photo = card.photos[index]
             try:
                 data = await self.photos.download(photo)
-                return await asyncio.to_thread(render, card, data), photo, index + 1
+                picture = await asyncio.to_thread(render, card, data, credit_of(photo))
+                return picture, photo, index + 1
             except (PhotoError, OSError, ValueError, Image.DecompressionBombError) as error:
                 log.warning("Photo %s cannot be used: %s", photo.page_url, error)
         return await asyncio.to_thread(render, card, None), None, len(card.photos)

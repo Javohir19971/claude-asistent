@@ -54,20 +54,25 @@ request has no facts. For advice, news or congratulations use a simpler structur
 3. {length} Use emoji as markers, at most one per line.
 4. Do not write phone numbers, usernames, links, hashtags or a contact block: contacts are added \
 automatically below your text.
-5. Plain text only: no Markdown, no HTML, no asterisks for bold.
-6. You cannot look anything up. Never invent or guess deadlines, prices, scholarship amounts, \
+5. Formatting: only two tags, nothing else (no Markdown, no asterisks, no other HTML). Put the \
+first line in <b>...</b>, and every block label too, such as <b>Talablar:</b>. Put the tuition or \
+price block and the advantages block each in its own <blockquote>...</blockquote>, label included. \
+Do not nest quotations.
+6. Write English terms and month names in Uzbek: "tuition fee" is "o‘qish narxi" or "kontrakt", \
+"January" is "yanvar", "deadline" is "topshirish muddati". Names of universities, programmes and \
+exams stay as they are (IELTS, Computer Science).
+7. You cannot look anything up. Never invent or guess deadlines, prices, scholarship amounts, \
 rankings, statistics or admission requirements, and never correct them silently. Use such details \
 only if they are in the request, exactly as given; otherwise write in general terms. A line that \
 starts with "Tekshiring" is a note to the employee: leave that detail out.
-7. Never promise or guarantee admission, a scholarship or a visa. No pressure and no rows of \
+8. Never promise or guarantee admission, a scholarship or a visa. No pressure and no rows of \
 exclamation marks.
-8. Output only the text of the post: no introduction, comments, placeholders or alternatives."""
+9. Output only the text of the post: no introduction, comments, placeholders or alternatives."""
 
 
 def build_post_system_prompt(*, with_photo: bool = False) -> str:
     if with_photo:
-        # Telegram allows 1024 characters under a photo, and the contacts and photo credit need
-        # up to 200.
+        # Telegram allows 1024 characters under a photo, and the contacts need about 170.
         length = (
             "The text goes under a photo that you cannot see, so do not describe it. "
             "Write 300-650 characters, never more than 750."
