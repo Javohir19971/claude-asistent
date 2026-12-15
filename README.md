@@ -73,8 +73,8 @@ passport numbers are removed before the text goes to Claude, which is also told 
 everything about particular people; still check each draft. Collected messages are kept in memory
 only, so a restart or deployment clears them.
 
-Posts have a bold first line and bold block labels; the price and the advantages are
-quotations. Claude marks them with `<b>` and `<blockquote>`, which `assistant/markup.py` turns into
+Posts are short: a bold first line, one sentence, and every block (with a bold label) is a
+quotation; no closing line, as the footer has the contacts. Claude marks them with `<b>` and `<blockquote>`, which `assistant/markup.py` turns into
 Telegram entities. The style rules are in `assistant/prompts.py`. The contact lines under every post are `FOOTER` in
 `assistant/channel.py`; code adds them, not Claude.
 

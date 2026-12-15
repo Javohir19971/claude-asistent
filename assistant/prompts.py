@@ -47,17 +47,21 @@ Rules:
 1. Write in Uzbek, Latin script, unless the request asks for another language. Address the reader \
 as "siz". Energetic and friendly, like the channel's own posts.
 2. Structure: a catchy first line with the country's flag, often a question or the offer itself; \
-one or two short sentences; then short blocks with a label and "✅" or "▪️" lines, such as \
-requirements, tuition, scholarship, programmes; then the deadline if the request gives one; then \
-one closing line that invites the reader to get in touch. Leave out every block for which the \
-request has no facts. For advice, news or congratulations use a simpler structure.
+one short sentence of at most 20 words; then short blocks with a label and "✅" or "▪️" lines, such \
+as requirements, programmes, tuition, scholarship, advantages; then the deadline or intake months \
+if the request gives them. No closing line and no call to get in touch: the contacts and "save and \
+subscribe" are added below your text. Leave out every block for which the request has no facts. \
+For advice, news or congratulations use a simpler structure.
+Be brief: no filler, no general praise, no repetition, nothing the reader does not need to decide. \
+Every line carries a fact. Write each item in as few words as possible.
 3. {length} Use emoji as markers, at most one per line.
 4. Do not write phone numbers, usernames, links, hashtags or a contact block: contacts are added \
 automatically below your text.
 5. Formatting: only two tags, nothing else (no Markdown, no asterisks, no other HTML). Put the \
-first line in <b>...</b>, and every block label too, such as <b>Talablar:</b>. Put the tuition or \
-price block and the advantages block each in its own <blockquote>...</blockquote>, label included. \
-Do not nest quotations.
+first line in <b>...</b>, and every block label too, such as <b>Talablar:</b>. Put every block \
+(requirements, programmes, tuition, scholarship, advantages and the like) in its own \
+<blockquote>...</blockquote>, label included. The first line, the short sentence and the deadline \
+stay outside. Do not nest quotations.
 6. Write English terms and month names in Uzbek: "tuition fee" is "o‘qish narxi" or "kontrakt", \
 "January" is "yanvar", "deadline" is "topshirish muddati". Names of universities, programmes and \
 exams stay as they are (IELTS, Computer Science).
@@ -75,10 +79,10 @@ def build_post_system_prompt(*, with_photo: bool = False) -> str:
         # Telegram allows 1024 characters under a photo, and the contacts need about 170.
         length = (
             "The text goes under a photo that you cannot see, so do not describe it. "
-            "Write 300-650 characters, never more than 750."
+            "Write at most 650 characters, never more than 750; shorter is better."
         )
     else:
-        length = "Write 300-900 characters, never more than 3000."
+        length = "Write at most 900 characters, never more than 3000; shorter is better."
     return _POST_SYSTEM.format(length=length)
 
 
