@@ -29,7 +29,7 @@ from .card import Card, CardMaker
 from .claude_cli import ClaudeError
 from .photos import Photo
 from .prompts import build_post_system_prompt
-from .schedule import PostQueue, QueuedPost, describe_slot
+from .schedule import PostQueue, QueuedPost, describe_slot, find_deadline
 from .service import Generator
 
 log = logging.getLogger(__name__)
@@ -42,10 +42,12 @@ PUBLISH = "post:publish"
 REWRITE = "post:rewrite"
 CANCEL = "post:cancel"
 QUEUE = "post:queue"
+QUEUE_ALL = "post:queueall"
 UNQUEUE = "post:unqueue"
 OTHER_PHOTO = "post:photo:"  # followed by the index of the next photo
 
 MAX_CARDS_IN_MEMORY = 50
+MAX_BATCHES_IN_MEMORY = 20
 POSTS_AT_ONCE = 2  # the others wait; each one takes several Claude calls
 
 # Added by code, never by Claude, so that contacts are always right. (text, link or None)
@@ -200,6 +202,8 @@ class ChannelPoster:
         self._plans: Dict[int, Card] = {}  # by the id of the request message
         # Drafts already handled or being handled: a double tap must not publish twice.
         self._handled: Set[int] = set()
+        # Drafts made together, by the id of the message with "queue all". Memory only.
+        self._batches: Dict[int, List[Message]] = {}
 
     async def on_request(self, bot: Bot, message: Message) -> None:
         """Any message of the owner that is not another command, with or without /post."""
@@ -222,33 +226,75 @@ class ChannelPoster:
 
     async def make_post(
         self, bot: Bot, chat_id: int, source_id: int, topic: str, own_photo: Optional[str] = None
-    ) -> bool:
-        """Shows a draft as a reply to the source message, which must contain the topic."""
+    ) -> Optional[Message]:
+        """Shows a draft as a reply to the source message, which must contain the topic.
+
+        Returns the draft, or None if it failed and the owner was told.
+        """
         async with self._slots:
             return await self._make_post(bot, chat_id, source_id, topic, own_photo)
 
     async def _make_post(
         self, bot: Bot, chat_id: int, source_id: int, topic: str, own_photo: Optional[str]
-    ) -> bool:
+    ) -> Optional[Message]:
         if own_photo or not self.cards:
             body = await self._write(bot, chat_id, topic, bool(own_photo))
-            if body:
-                await self._show(bot, chat_id, source_id, body, own_photo)
-            return bool(body)
+            return await self._show(bot, chat_id, source_id, body, own_photo) if body else None
 
         body, card = await asyncio.gather(
             self._write(bot, chat_id, topic, True), self.cards.plan(topic)
         )
         if not body:
-            return False
+            return None
         if not card:
-            await self._show(
+            return await self._show(
                 bot, chat_id, source_id, body, None, note="\n\nRasm tayyorlab bo'lmadi."
             )
-            return True
         self._remember(source_id, card)
-        await self._show_card(bot, chat_id, source_id, body, card, 0)
-        return True
+        return await self._show_card(bot, chat_id, source_id, body, card, 0)
+
+    async def make_posts(
+        self, bot: Bot, chat_id: int, topics: List[Tuple[int, str]]
+    ) -> List[Optional[Message]]:
+        """Drafts for several topics (source id, topic), then one button that queues them all."""
+        results = await asyncio.gather(
+            *(self.make_post(bot, chat_id, source_id, topic) for source_id, topic in topics),
+            return_exceptions=True,
+        )
+        drafts: List[Optional[Message]] = []
+        for result in results:
+            if isinstance(result, BaseException):
+                log.error("A draft of a batch failed: %r", result)
+                drafts.append(None)
+            else:
+                drafts.append(result)
+        ready = [draft for draft in drafts if draft]
+        failed = len(topics) - len(ready)
+        note = f"\n⚠️ {failed} tasini tayyorlab bo'lmadi." if failed else ""
+        if not ready:
+            await bot.send_message(chat_id, "Hech bir post tayyorlanmadi." + note)
+            return drafts
+        if not self.queue:
+            await bot.send_message(chat_id, f"📋 {len(ready)} ta post tayyor.{note}")
+            return drafts
+        times = ", ".join(f"{moment:%H:%M}" for moment in self.queue.times)
+        summary = await bot.send_message(
+            chat_id,
+            f"📋 {len(ready)} ta post tayyor.{note}\n\n"
+            "Har birini tekshiring: keraksizini «Bekor qilish», yoqmaganini «Qayta yozish» yoki "
+            "«Boshqa rasm» bilan o'zgartiring.\n"
+            f"Keyin «Hammasini navbatga» tugmasini bosing: postlar har kuni {times} da bittadan "
+            "chiqadi, sanasi yaqinroq bo'lgani oldinroq.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="🕒 Hammasini navbatga", callback_data=QUEUE_ALL)]
+                ]
+            ),
+        )
+        self._batches[summary.message_id] = ready
+        while len(self._batches) > MAX_BATCHES_IN_MEMORY:
+            self._batches.pop(next(iter(self._batches)))
+        return drafts
 
     async def on_button(self, bot: Bot, query: CallbackQuery) -> None:
         draft = query.message
@@ -259,6 +305,9 @@ class ChannelPoster:
             return
         if query.data == UNQUEUE:
             await self._unqueue(query, draft)
+            return
+        if query.data == QUEUE_ALL:
+            await self._queue_all(query, draft)
             return
         if draft.message_id in self._handled:
             await query.answer("Bu tugma allaqachon bosilgan.")
@@ -283,15 +332,16 @@ class ChannelPoster:
                 await self._acknowledge(query, "Qayta yozyapman…")
                 photo, following = _photo_of(draft), _next_photo(draft)
                 new_body = await self._write(bot, chat_id, topic, bool(photo), body)
+                new_draft = None
                 if new_body:
-                    await self._show(
+                    new_draft = await self._show(
                         bot, chat_id, source_id, new_body, photo, credit, following
                     )
-                done = bool(new_body)
             else:
                 await self._acknowledge(query, "Rasmni almashtiryapman…")
-                done = await self._change_photo(bot, draft, source_id, topic, body)
-            if done:
+                new_draft = await self._change_photo(bot, draft, source_id, topic, body)
+            if new_draft:
+                self._replace(draft.message_id, new_draft)
                 await self._remove_buttons(draft)
             else:
                 self._handled.discard(draft.message_id)
@@ -338,7 +388,7 @@ class ChannelPoster:
         credit: Optional[Credit] = None,
         next_photo: Optional[int] = None,
         note: str = "",
-    ) -> None:
+    ) -> Message:
         """Asks for permission, then shows the draft with its buttons."""
         await bot.send_message(
             chat_id,
@@ -347,7 +397,7 @@ class ChannelPoster:
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         text, entities = _compose(body, credit)
-        await _send_post(
+        return await _send_post(
             bot,
             chat_id,
             text,
@@ -361,7 +411,7 @@ class ChannelPoster:
 
     async def _show_card(
         self, bot: Bot, chat_id: int, source_id: int, body: str, card: Card, start: int
-    ) -> None:
+    ) -> Message:
         assert self.cards is not None
         picture, photo, following = await self.cards.picture(card, start)
         if photo:
@@ -371,7 +421,7 @@ class ChannelPoster:
             )
         else:
             note = "\n\nMos foto topilmadi, shuning uchun rasm fotosiz."
-        await self._show(
+        return await self._show(
             bot,
             chat_id,
             source_id,
@@ -384,7 +434,7 @@ class ChannelPoster:
 
     async def _change_photo(
         self, bot: Bot, draft: Message, source_id: int, topic: str, body: str
-    ) -> bool:
+    ) -> Optional[Message]:
         start = _next_photo(draft)
         card = self._plans.get(source_id)
         if card is None and self.cards:
@@ -396,9 +446,15 @@ class ChannelPoster:
                 draft.chat.id,
                 "Boshqa mos foto yo'q. O'zingizning rasmingizni yuborishingiz mumkin.",
             )
-            return False
-        await self._show_card(bot, draft.chat.id, source_id, body, card, start)
-        return True
+            return None
+        return await self._show_card(bot, draft.chat.id, source_id, body, card, start)
+
+    def _replace(self, old_id: int, new_draft: Message) -> None:
+        """A rewritten draft takes the place of the old one in its batch."""
+        for drafts in self._batches.values():
+            for index, draft in enumerate(drafts):
+                if draft.message_id == old_id:
+                    drafts[index] = new_draft
 
     def _remember(self, source_id: int, card: Card) -> None:
         self._plans[source_id] = card
@@ -456,17 +512,8 @@ class ChannelPoster:
         if any(post.key == draft.message_id for post in queue.posts):
             await query.answer("Bu post allaqachon navbatda.")
             return
-        entities = draft.entities or draft.caption_entities or []
-        post = QueuedPost(
-            key=draft.message_id,
-            text=text,
-            entities=[entity.model_dump(mode="json", exclude_none=True) for entity in entities],
-            photo=_photo_of(draft),
-        )
-        queue.add(post)
+        post = await self._put_in_queue(queue, draft, text)
         await self._acknowledge(query, "Navbatga qo'yildi")
-        button = InlineKeyboardButton(text="↩️ Navbatdan olish", callback_data=UNQUEUE)
-        await self._set_buttons(draft, InlineKeyboardMarkup(inline_keyboard=[[button]]))
 
         slot = next(slot for item, slot in zip(queue.posts, queue.slots()) if item is post)
         note = f"🕒 Navbatga qo'yildi: {describe_slot(slot, queue.now().date())}."
@@ -481,6 +528,71 @@ class ChannelPoster:
                 "navbat o'chib ketadi."
             )
         await draft.answer(note + "\nNavbatni ko'rish: /navbat")
+
+    async def _put_in_queue(self, queue: PostQueue, draft: Message, text: str) -> QueuedPost:
+        entities = draft.entities or draft.caption_entities or []
+        post = QueuedPost(
+            key=draft.message_id,
+            text=text,
+            entities=[entity.model_dump(mode="json", exclude_none=True) for entity in entities],
+            photo=_photo_of(draft),
+        )
+        queue.add(post)
+        button = InlineKeyboardButton(text="↩️ Navbatdan olish", callback_data=UNQUEUE)
+        await self._set_buttons(draft, InlineKeyboardMarkup(inline_keyboard=[[button]]))
+        return post
+
+    async def _queue_all(self, query: CallbackQuery, summary: Message) -> None:
+        """Queues every draft of a batch that was not published, cancelled or queued yet."""
+        queue = self.queue
+        drafts = self._batches.get(summary.message_id)
+        if drafts is None:
+            await query.answer(
+                "Bu ro'yxat eskirgan (bot qayta ishga tushgan bo'lishi mumkin). "
+                "Postlarni bittadan «Navbatga» tugmasi bilan qo'ying.",
+                show_alert=True,
+            )
+            await self._remove_buttons(summary)
+            return
+        if not queue or not self.channel_id:
+            await query.answer("Navbat yoki kanal sozlanmagan.", show_alert=True)
+            return
+        del self._batches[summary.message_id]
+        waiting = [draft for draft in drafts if draft.message_id not in self._handled]
+        await self._remove_buttons(summary)
+        if not waiting:
+            await self._acknowledge(query, "Navbatga qo'yadigan post qolmadi")
+            return
+        await self._acknowledge(query, "Navbatga qo'yilyapti")
+        today = queue.now().date()
+        # The earliest date first; posts without a date after them, in their order.
+        waiting.sort(key=lambda d: find_deadline(d.text or d.caption or "", today) or "9999")
+        added = []
+        for draft in waiting:
+            self._handled.add(draft.message_id)
+            added.append(await self._put_in_queue(queue, draft, draft.text or draft.caption or ""))
+        lines, late = [], 0
+        for post, slot in zip(queue.posts, queue.slots()):
+            if any(post is item for item in added):
+                expired = post.expired(slot.date())
+                late += expired
+                mark = " ⚠️" if expired else ""
+                lines.append(f"• {describe_slot(slot, today)}: {post.title}{mark}")
+        note = ""
+        if late:
+            note += (
+                f"\n\n⚠️ {late} ta postdagi sana navbati kelguncha o'tib ketadi. Ular chiqmaydi, "
+                "sizga qaytariladi. Shoshilinch bo'lsa, navbatdan olib, hozir joylang."
+            )
+        if not queue.persistent:
+            note += (
+                "\n\n⚠️ Doimiy xotira (Volume) ulanmagan: bot yangilansa yoki qayta ishga tushsa, "
+                "navbat o'chib ketadi."
+            )
+        await summary.answer(
+            f"🕒 {len(added)} ta post navbatga qo'yildi:\n\n" + "\n".join(lines) + note
+            + "\n\nNavbatni ko'rish: /navbat"
+        )
 
     async def _unqueue(self, query: CallbackQuery, draft: Message) -> None:
         post = self.queue.remove(draft.message_id) if self.queue else None

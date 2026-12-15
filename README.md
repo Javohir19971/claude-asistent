@@ -56,7 +56,10 @@ made up for within 2 hours, otherwise the post waits for the next one. The queue
 
 Several messages at once (for example a forwarded conversation, also up to 100 messages) are not
 separate requests. The bot collects them and shows the buttons "Tahlil qil" and "Tozalash". Claude
-then sorts them into at most 10 topics, and each topic has a button that makes a post. Text,
+then sorts them into at most 10 topics, and each topic has a button that makes a post. With two or more topics,
+"Hammasidan post tayyorla" makes a post from every topic at once. The owner checks the drafts, cancels
+or rewrites the ones that are wrong, and "Hammasini navbatga" then queues the rest, the earliest
+date first. Nothing is queued or published before that button. Text,
 captions and documents (`.pdf`, `.docx`, `.xlsx`, `.txt`, `.csv`, up to 20 MB) are read; voice
 messages, pictures and scanned documents are not. Phone numbers, e-mails, usernames, card and
 passport numbers are removed before the text goes to Claude, which is also told to leave out

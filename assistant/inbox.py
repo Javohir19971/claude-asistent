@@ -2,7 +2,8 @@
 
 One message is a post request and goes straight to the ChannelPoster. Several messages at once, such
 as a forwarded conversation, and documents are collected; a button then asks Claude to sort them into topics.
-Each topic is sent as a message with its facts and a button that makes a post from it.
+Each topic is sent as a message with its facts and a button that makes a post from it; one more
+button makes posts from all of them, which the owner checks and then queues with one button.
 
 The collected messages are kept only in memory, because they may be conversations with customers.
 """
@@ -12,7 +13,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime
-from typing import List, NamedTuple, Set
+from typing import Dict, List, NamedTuple, Set
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 ANALYZE = "inbox:analyze"
 CLEAR = "inbox:clear"
 MAKE_POST = "inbox:post"
+MAKE_ALL = "inbox:all"
 
 PART_CHARS = 40_000  # for one Claude call
 MAX_CHARS = 200_000
@@ -125,6 +127,8 @@ class Inbox:
         self._items: List[Item] = []
         self._analyzing = False
         self._used: Set[int] = set()  # topic messages whose button was pressed
+        # Topic messages, by the id of the message with "make all". Memory only.
+        self._groups: Dict[int, List[Message]] = {}
 
     async def on_message(self, bot: Bot, message: Message) -> None:
         """Waits until no more messages arrive; the last one then answers for all of them."""
@@ -216,6 +220,8 @@ class Inbox:
             await query.answer("Bu xabar eskirgan.")
         elif query.data == MAKE_POST:
             await self._make_post(bot, query, message)
+        elif query.data == MAKE_ALL:
+            await self._make_all(bot, query, message)
         elif query.data == CLEAR:
             self._items = []
             await query.answer("Tozalandi")
@@ -259,8 +265,49 @@ class Inbox:
             "«Post tayyorla» tugmasini bosing. Kanalga ruxsatingizsiz hech narsa chiqmaydi."
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[_button("📝 Post tayyorla", MAKE_POST)]])
-        for topic in topics:
+        sent = [
             await message.answer(f"{topic.title}\n\n{topic.facts}", reply_markup=keyboard)
+            for topic in topics
+        ]
+        if len(sent) < 2:
+            return
+        offer = await message.answer(
+            f"Hamma {len(sent)} ta mavzudan birdaniga post tayyorlash uchun pastdagi tugmani "
+            "bosing. Tayyor postlarni chiqishidan oldin ko'rib chiqasiz va keraksizini "
+            "bekor qilasiz.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[_button(f"📝 Hammasidan post tayyorla ({len(sent)})", MAKE_ALL)]]
+            ),
+        )
+        self._groups[offer.message_id] = sent
+        while len(self._groups) > 20:
+            self._groups.pop(next(iter(self._groups)))
+
+    async def _make_all(self, bot: Bot, query: CallbackQuery, message: Message) -> None:
+        topics = self._groups.pop(message.message_id, None)
+        if topics is None:
+            await query.answer(
+                "Bu ro'yxat eskirgan. Mavzulardagi «Post tayyorla» tugmalarini bosing.",
+                show_alert=True,
+            )
+            await self._remove_buttons(message)
+            return
+        left = [topic for topic in topics if topic.text and topic.message_id not in self._used]
+        await self._remove_buttons(message)
+        if not left:
+            await self._acknowledge(query, "Hamma mavzudan post tayyorlangan")
+            return
+        self._used.update(topic.message_id for topic in left)
+        await self._acknowledge(query, f"{len(left)} ta post tayyorlanyapti")
+        await message.answer(f"{len(left)} ta post tayyorlayapman, bir necha daqiqa kuting…")
+        drafts = await self.poster.make_posts(
+            bot, message.chat.id, [(topic.message_id, topic.text or "") for topic in left]
+        )
+        for topic, draft in zip(left, drafts):
+            if draft:
+                await self._remove_buttons(topic)
+            else:  # its own button still works
+                self._used.discard(topic.message_id)
 
     async def _make_post(self, bot: Bot, query: CallbackQuery, message: Message) -> None:
         if not message.text:
